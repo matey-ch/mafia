@@ -723,9 +723,9 @@ class GameLogicTest {
         // Знаходимо Дона і голосуємо його в 1-й день → метелик-мафіозі має стати мафією, чорні НЕ програють!
         val don = vm.s.players.first { it.role == Role.DON }
         val bfMafia = vm.s.players.first { it.role == Role.BUTTERFLY_MAFIA }
-        val voter1 = vm.s.alivePlayers.first { it.id != don.id }
-        val voter2 = vm.s.alivePlayers.first { it.id != don.id && it.id != voter1.id }
         val otherCiv = vm.s.alivePlayers.first { it.id != don.id && it.role == Role.CIVILIAN }
+        val voter1 = vm.s.alivePlayers.first { it.id != don.id && it.id != otherCiv.id }
+        val voter2 = vm.s.alivePlayers.first { it.id != don.id && it.id != voter1.id && it.id != otherCiv.id }
         vm.nominate(voter1.id, don.id)
         vm.nominate(voter2.id, otherCiv.id)
         vm.finishDaySpeeches()

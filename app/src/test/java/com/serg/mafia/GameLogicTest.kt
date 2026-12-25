@@ -999,4 +999,57 @@ class GameLogicTest {
         assertEquals("Олег Петренко", standing.name)
         assertEquals(0.5, standing.bestMovePoints, 0.001)
     }
+
+    @Test
+    fun `найкращий хід за 2 чорних не губиться після 3-ї ночі та відкату`() {
+        val vm = game()
+        vm.finishDeal()
+        vm.finishFirstNight()
+        vm.finishDaySpeeches()
+
+        // Ніч 2: мафія вбиває червоного
+        val victim = vm.s.players.first { it.role == Role.CIVILIAN }
+        val blacks = vm.s.players.filter { it.role.isBlack }.take(2)
+        val otherRed = vm.s.players.first { it.role == Role.CIVILIAN && it.id != victim.id }
+        vm.chooseNightTarget(NightStepRole.MAFIA_SHOOT, victim.id)
+        repeat(vm.s.nightSteps.size) { vm.nightNext() }
+        assertEquals(Phase.BEST_MOVE, vm.s.phase)
+
+        // Гравець називає 2 чорних і 1 червоного
+        vm.toggleBestMovePick(blacks[0].id)
+        vm.toggleBestMovePick(blacks[1].id)
+        vm.toggleBestMovePick(otherRed.id)
+        vm.finishBestMove()
+        assertEquals(2, vm.s.bestMoveBlackHits)
+        assertEquals(0.5, vm.s.bestMoveBonus, 1e-6)
+
+        // Проходимо Ранок 2 → Останнє слово → День 2 → Ніч 3
+        vm.startDay()
+        vm.finishLastSpeech()
+        vm.finishDaySpeeches()
+        assertEquals(3, vm.s.nightNumber)
+        assertEquals(victim.id, vm.s.bestMovePlayerId)
+        assertEquals(3, vm.s.bestMovePicks.size)
+
+        // Перевіряємо, що відкат з Ранку 3 назад у Ніч 3 теж НЕ стирає Найкращий хід
+        vm.setMafiaMiss(true)
+        repeat(vm.s.nightSteps.size) { vm.nightNext() }
+        assertEquals(Phase.MORNING, vm.s.phase)
+        vm.morningBack()
+        assertEquals(victim.id, vm.s.bestMovePlayerId)
+        assertEquals(3, vm.s.bestMovePicks.size)
+
+        // Завершуємо партію перемогою чорних (ППК червоних)
+        vm.awardOppositeTeamVictory(Faction.RED)
+        val rec = vm.history.single()
+        val victimRec = rec.players.first { it.seat == victim.id + 1 }
+        assertEquals(victim.name, rec.bestMovePlayerName)
+        assertEquals(2, rec.bestMoveBlackHits)
+        assertEquals(0.5, rec.bestMoveBonus(victimRec), 1e-6)
+        assertEquals(0.8, rec.gameTotalWithoutComp(victimRec), 1e-6) // 0.3 поразка + 0.5 НХ
+
+        val st = vm.standings.first { it.name == victim.name }
+        assertEquals(0.5, st.bestMovePoints, 1e-6)
+        assertEquals(0.8, st.totalPoints, 1e-6)
+    }
 }

@@ -841,8 +841,6 @@ class GameViewModel(
             night = NightActions(),
             lastNight = NightOutcome(),
             nightStartAliveCount = base.alivePlayers.size,
-            bestMovePlayerId = null,
-            bestMovePicks = emptyList(),
             lastSpeechQueue = emptyList(),
             lastSpeechIndex = 0,
             afterLastSpeech = null,
@@ -1273,13 +1271,14 @@ class GameViewModel(
             val originalMafiaAlive = revived.any { it.alive && (it.role == Role.MAFIA || it.role == Role.DON) }
             if (originalMafiaAlive) revived.map { if (it.promotedToMafia) it.copy(promotedToMafia = false) else it } else revived
         } else s.players
+        val isNight2 = s.nightNumber == 2
         s = s.copy(
             players = restoredPlayers,
             phase = Phase.NIGHT,
             nightStepIndex = s.nightSteps.lastIndex,
             lastNight = NightOutcome(),
-            bestMovePlayerId = null,
-            bestMovePicks = emptyList(),
+            bestMovePlayerId = if (isNight2) null else s.bestMovePlayerId,
+            bestMovePicks = if (isNight2) emptyList() else s.bestMovePicks,
             winner = null,
             isDraw = false,
         )

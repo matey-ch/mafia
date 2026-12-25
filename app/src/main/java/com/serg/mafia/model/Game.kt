@@ -70,11 +70,18 @@ data class GameState(
     val dayNumber: Int = 0,
     val nightNumber: Int = 0,
 
+    /** Унікальний ID поточної партії для збереження/оновлення в історії. */
+    val currentGameId: String = "",
+    val currentGameStartedMs: Long = 0L,
+
     val dealIndex: Int = 0,
     val firstNightStepIndex: Int = 0,
 
     val speakerId: Int? = null,
     val spokenIds: List<Int> = emptyList(),
+    /** Фактичний перший мовець поточного та попереднього дня (§4.3.2). */
+    val lastDayFirstSpeakerId: Int? = null,
+    val prevDayFirstSpeakerId: Int? = null,
     /** Поточний мовець має 30 с (3 фоли при 3–4 живих гравцях). */
     val currentSpeakerReduced: Boolean = false,
     /** Поточний мовець пропускає хвилину через 3 фоли, але може виставити гравця (§6.4). */
@@ -143,10 +150,14 @@ data class GameState(
     val firstNightSteps: List<FirstNightStep> get() = FirstNightStep.entries
     val nightSteps: List<NightStepRole> get() = NightStepRole.entries
 
-    /** Черга денних промов: День 1 починає №1, кожен наступний — з наступного місця за колом (§4.3.2). */
+    /** Черга денних промов: День 1 починає №1, кожен наступний — після фактичного першого мовця попереднього дня (§4.3.2). */
     fun speechQueue(): List<Player> {
         if (players.isEmpty()) return emptyList()
-        val start = ((dayNumber - 1).coerceAtLeast(0)) % players.size
+        val start = if (dayNumber <= 1 || lastDayFirstSpeakerId == null) {
+            0
+        } else {
+            lastDayFirstSpeakerId % players.size
+        }
         val ordered = players.drop(start) + players.take(start)
         return ordered.filter { it.alive && it.id !in spokenIds }
     }
@@ -154,6 +165,18 @@ data class GameState(
     /** Чи вгадано чорних у найкращому ході (для підрахунку бонусу §8.2.4). */
     val bestMoveBlackHits: Int
         get() = bestMovePicks.count { id -> playerOrNull(id)?.role?.isBlack == true }
+
+    /** Бонус за найкращий хід (§8.2.4): тільки червоний гравець або шериф. */
+    val bestMoveBonus: Double
+        get() {
+            val victim = playerOrNull(bestMovePlayerId) ?: return 0.0
+            if (victim.role.faction != Faction.RED) return 0.0
+            return when (bestMoveBlackHits) {
+                3 -> 0.7
+                2 -> 0.5
+                else -> 0.0
+            }
+        }
 }
 
 /** §4.4.12.4 / §7.8 / §7.11: підйом усіх гравців або 3 при 9 заборонений. */

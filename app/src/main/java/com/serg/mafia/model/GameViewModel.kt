@@ -5,6 +5,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
+import com.serg.mafia.data.MafiaStore
+import java.util.UUID
 
 /**
  * Повна логіка ведучого за офіційними правилами ФІІМ (редакція від 1 лютого 2026 р.).
@@ -12,6 +14,7 @@ import androidx.lifecycle.ViewModel
  */
 class GameViewModel(
     private val savedStateHandle: SavedStateHandle? = null,
+    private var store: MafiaStore? = null,
 ) : ViewModel() {
 
     private val _s = mutableStateOf(savedStateHandle?.get<GameState>(KEY_STATE) ?: GameState())
@@ -22,12 +25,33 @@ class GameViewModel(
             savedStateHandle?.set(KEY_STATE, value)
         }
 
+    var roster by mutableStateOf<List<String>>(store?.loadRoster() ?: emptyList())
+        private set
+
+    var history by mutableStateOf<List<GameRecord>>(store?.loadHistory() ?: emptyList())
+        private set
+
+    val standings: List<PlayerStanding>
+        get() = computeStandings(history)
+
+    val currentGameRecord: GameRecord?
+        get() = if (s.currentGameId.isNotEmpty()) {
+            history.firstOrNull { it.id == s.currentGameId }
+        } else null
+
     init {
         savedStateHandle?.set(KEY_STATE, s)
     }
 
     companion object {
         const val KEY_STATE = "mafia_fiim_game_state"
+    }
+
+    fun attachStore(newStore: MafiaStore) {
+        if (store != null) return
+        store = newStore
+        roster = newStore.loadRoster()
+        history = newStore.loadHistory()
     }
 
     var defaultNamePattern: String = "Player %d"
@@ -43,29 +67,168 @@ class GameViewModel(
     }
 
     private fun isDefaultName(name: String): Boolean =
-        Regex("^Гравець\\s+\\d+$").matches(name.trim())
+        Regex("^(Гравець|Игрок|Player)\\s+\\d+$").matches(name.trim())
 
-    // ------------------------------------------------------------- налаштування
+    // ------------------------------------------------------------- список гравців та налаштування
+    fun addPlayerToRoster(rawName: String) {
+        val name = rawName.trim()
+        if (name.isEmpty() || isDefaultName(name)) return
+        if (roster.any { it.equals(name, ignoreCase = true) }) return
+        val updated = (roster + name).sortedWith(String.CASE_INSENSITIVE_ORDER)
+        roster = updated
+        store?.saveRoster(updated)
+    }
+
+    fun removePlayerFromRoster(name: String) {
+        val updated = roster.filterNot { it == name }
+        roster = updated
+        store?.saveRoster(updated)
+    }
+
+    fun renameRosterPlayer(oldName: String, rawNewName: String) {
+        val newName = rawNewName.trim()
+        if (newName.isEmpty() || newName == oldName) return
+        if (roster.any { it != oldName && it.equals(newName, ignoreCase = true) }) return
+        val updatedRoster = roster.map { if (it == oldName) newName else it }
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+        roster = updatedRoster
+        store?.saveRoster(updatedRoster)
+
+        // Оновити ім'я також у поточній розсадці, якщо там стоїть цей гравець
+        val updatedNames = s.setup.names.map { if (it == oldName) newName else it }
+        s = s.copy(setup = s.setup.copy(names = updatedNames))
+    }
+
+    /** Призначити гравця на місце 0..9; нове ім'я автоматично додається до списку гравців. */
+    fun selectPlayerForSeat(index: Int, rawName: String) {
+        val name = rawName.trim()
+        val finalName = name.ifEmpty { defaultName(index + 1) }
+        val names = s.setup.names.toMutableList()
+        if (index in names.indices) {
+            names[index] = finalName
+            s = s.copy(setup = s.setup.copy(names = names))
+        }
+        if (name.isNotEmpty() && !isDefaultName(name)) {
+            addPlayerToRoster(name)
+        }
+    }
+
     fun renamePlayer(index: Int, name: String) {
         val names = s.setup.names.toMutableList()
         if (index in names.indices) names[index] = name
         s = s.copy(setup = s.setup.copy(names = names))
     }
 
+    fun shuffleSeats() {
+        val shuffled = s.setup.names.shuffled()
+        s = s.copy(setup = s.setup.copy(names = shuffled))
+    }
+
+    // ------------------------------------------------------------- історія партій і протокол
+    private fun buildGameRecord(state: GameState): GameRecord {
+        val existing = history.firstOrNull { it.id == state.currentGameId }
+        val existingPlayersBySeat = existing?.players?.associateBy { it.seat }.orEmpty()
+        val bmPlayer = state.playerOrNull(state.bestMovePlayerId)
+
+        val playerRecords = state.players.map { p ->
+            val seat = p.id + 1
+            val prev = existingPlayersBySeat[seat]
+            val killedNight2 = p.deathReasonKey == "death_night" && p.deathDay == 2
+            val removed = p.deathReasonKey == "death_fouls" || p.deathReasonKey == "death_dq"
+            GamePlayerRecord(
+                seat = seat,
+                name = p.name,
+                role = p.role,
+                aliveAtEnd = p.alive,
+                fouls = p.fouls,
+                deathReasonKey = p.deathReasonKey,
+                deathDay = p.deathDay,
+                removedByFoulOrDq = removed,
+                killedFirstShootingNight = killedNight2,
+                ppkOffender = prev?.ppkOffender ?: false,
+                judgeBonus = prev?.judgeBonus ?: 0.0,
+                smallPenalties = prev?.smallPenalties ?: 0,
+                largePenalties = prev?.largePenalties ?: 0,
+                disciplinaryPenalty = prev?.disciplinaryPenalty ?: 0.0,
+            )
+        }
+
+        return GameRecord(
+            id = state.currentGameId.ifEmpty { UUID.randomUUID().toString() },
+            timestampMs = if (state.currentGameStartedMs > 0L) state.currentGameStartedMs else System.currentTimeMillis(),
+            winner = state.winner,
+            isDraw = state.isDraw,
+            ppkReason = state.ppkReason,
+            bestMovePlayerName = bmPlayer?.name,
+            bestMovePlayerRole = bmPlayer?.role,
+            bestMoveSeats = state.bestMovePicks.sorted().map { it + 1 },
+            bestMoveBlackHits = state.bestMoveBlackHits,
+            players = playerRecords,
+            log = state.log,
+        )
+    }
+
+    private fun saveCurrentGameRecord(state: GameState) {
+        if (state.players.isEmpty()) return
+        val record = buildGameRecord(state)
+        val idx = history.indexOfFirst { it.id == record.id }
+        val updated = if (idx >= 0) {
+            history.toMutableList().apply { set(idx, record) }
+        } else {
+            listOf(record) + history
+        }
+        history = updated
+        store?.saveHistory(updated)
+    }
+
+    fun updateGameRecord(updated: GameRecord) {
+        val idx = history.indexOfFirst { it.id == updated.id }
+        val newList = if (idx >= 0) {
+            history.toMutableList().apply { set(idx, updated) }
+        } else {
+            listOf(updated) + history
+        }
+        history = newList
+        store?.saveHistory(newList)
+    }
+
+    fun deleteGameRecord(id: String) {
+        val updated = history.filterNot { it.id == id }
+        history = updated
+        store?.saveHistory(updated)
+    }
+
+    fun clearHistory() {
+        history = emptyList()
+        store?.saveHistory(emptyList())
+    }
+
     // ------------------------------------------------------------- роздача
     fun startDeal() {
+        // Автоматично додаємо всі нетипові імена зі столу до списку гравців
+        s.setup.names.forEach { addPlayerToRoster(it) }
+
         val roles = s.setup.deal()
         val players = List(FiimRules.PLAYER_COUNT) { i ->
-            val name = s.setup.names.getOrNull(i).orEmpty().ifBlank { defaultName(i + 1) }
+            val name = s.setup.names.getOrNull(i).orEmpty().trim().ifBlank { defaultName(i + 1) }
             Player(id = i, name = name, role = roles[i])
+        }
+        val initialLog = buildList {
+            add(LogEntry("log_game_started", listOf(players.size)))
+            add(LogEntry("log_roles_header"))
+            players.forEach { p ->
+                add(LogEntry("log_deal_role", listOf(p.id + 1, p.name, p.role.titleKey)))
+            }
         }
         s = GameState(
             setup = s.setup,
             players = players,
             phase = Phase.DEAL,
+            currentGameId = UUID.randomUUID().toString(),
+            currentGameStartedMs = System.currentTimeMillis(),
             dealIndex = 0,
             nightNumber = 1,
-            log = listOf(LogEntry("log_game_started", listOf(players.size))),
+            log = initialLog,
         )
     }
 
@@ -77,7 +240,7 @@ class GameViewModel(
                 firstNightStepIndex = 0,
                 dealIndex = next,
                 nightNumber = 1,
-                log = s.log + LogEntry("log_night", listOf(1)),
+                log = s.log + LogEntry("log_night", listOf(1)) + LogEntry("log_first_night_intro"),
             )
         } else {
             s.copy(dealIndex = next)
@@ -107,13 +270,24 @@ class GameViewModel(
     }
 
     // ------------------------------------------------------------- день і промови
+    /** Обчислює першого живого мовця за правилом §4.3.2. */
+    private fun findDayFirstSpeaker(players: List<Player>, nextDay: Int, prevFirstId: Int?): Int? {
+        if (players.isEmpty()) return null
+        val start = if (nextDay <= 1 || prevFirstId == null) 0 else (prevFirstId + 1) % players.size
+        val ordered = players.drop(start) + players.take(start)
+        return ordered.firstOrNull { it.alive }?.id
+    }
+
     private fun beginDay(base: GameState = s): GameState {
         val nextDay = base.dayNumber + 1
+        val firstSpeakerId = findDayFirstSpeaker(base.players, nextDay, base.lastDayFirstSpeakerId)
         val fresh = base.copy(
             phase = Phase.DAY,
             dayNumber = nextDay,
             spokenIds = emptyList(),
             speakerId = null,
+            prevDayFirstSpeakerId = base.lastDayFirstSpeakerId,
+            lastDayFirstSpeakerId = firstSpeakerId,
             currentSpeakerReduced = false,
             currentSpeakerSkippedForFoul = false,
             foulPenaltyUsedIds = emptyList(),
@@ -225,7 +399,6 @@ class GameViewModel(
 
     fun speechBack() {
         if (s.phase != Phase.DAY) return
-        // Якщо поточний мовець витратив 3-фольний штраф на цьому кроці — повертаємо йому прапорець.
         var st = s
         val curr = st.speakerId
         if (curr != null && curr in st.foulPenaltyUsedIds) {
@@ -237,7 +410,6 @@ class GameViewModel(
                 foulPenaltyUsedIds = st.foulPenaltyUsedIds - curr,
             )
         }
-        // Шукаємо попереднього живого мовця.
         while (st.spokenIds.isNotEmpty()) {
             val prevId = st.spokenIds.last()
             val remaining = st.spokenIds.dropLast(1)
@@ -257,12 +429,13 @@ class GameViewModel(
             )
             return
         }
-        // Були на найпершому мовці дня.
         s = if (st.dayNumber == 1) {
             st.copy(
                 phase = Phase.FIRST_NIGHT,
                 dayNumber = 0,
                 firstNightStepIndex = st.firstNightSteps.lastIndex,
+                lastDayFirstSpeakerId = null,
+                prevDayFirstSpeakerId = null,
                 speakerId = null,
                 spokenIds = emptyList(),
                 foulPenaltyUsedIds = emptyList(),
@@ -273,6 +446,7 @@ class GameViewModel(
             st.copy(
                 phase = Phase.MORNING,
                 dayNumber = (st.dayNumber - 1).coerceAtLeast(0),
+                lastDayFirstSpeakerId = st.prevDayFirstSpeakerId,
                 speakerId = null,
                 spokenIds = emptyList(),
                 foulPenaltyUsedIds = emptyList(),
@@ -316,10 +490,12 @@ class GameViewModel(
     }
 
     // ------------------------------------------------------------- голосування і перестрілка (§4.4)
+    /** Сума голосів не може перевищувати кількість живих гравців (§4.4.7). */
     fun setVote(candidateId: Int, count: Int) {
         if (candidateId !in s.voteCandidates) return
-        val max = s.alivePlayers.size
-        s = s.copy(votes = s.votes + (candidateId to count.coerceIn(0, max)))
+        val othersSum = s.votes.filterKeys { it != candidateId }.values.sum()
+        val maxForCandidate = (s.alivePlayers.size - othersSum).coerceAtLeast(0)
+        s = s.copy(votes = s.votes + (candidateId to count.coerceIn(0, maxForCandidate)))
     }
 
     /** §4.4.8: голоси, яких бракує, автоматично йдуть в останнього виставленого. */
@@ -331,6 +507,9 @@ class GameViewModel(
         val current = s.votes[lastId] ?: 0
         s = s.copy(votes = s.votes + (lastId to current + remaining))
     }
+
+    val totalCastVotes: Int
+        get() = s.votes.values.sum()
 
     val uncastVotes: Int
         get() = (s.alivePlayers.size - s.votes.values.sum()).coerceAtLeast(0)
@@ -348,39 +527,44 @@ class GameViewModel(
         val leaders = voteLeaders
         if (leaders.isEmpty()) return
 
+        val tally = s.voteCandidates.joinToString { id ->
+            val p = s.player(id)
+            "№${p.id + 1} ${p.name}: ${s.votes[id] ?: 0}"
+        }
+        val logKey = if (s.previousTieSet.isNotEmpty()) "log_revote_tally" else "log_vote_tally"
+        val withTally = s.copy(log = s.log + LogEntry(logKey, listOf(tally)))
+
         if (leaders.size == 1) {
+            s = withTally
             eliminateByVote(leaders)
             return
         }
 
-        // Нічия (2+ лідери)
-        if (leaders == s.previousTieSet) {
-            // Повторна нічия між тими самими кандидатами (§4.4.12.3–4.4.12.4)
-            if (isRaiseForbidden(s.alivePlayers.size, leaders.size)) {
+        if (leaders == withTally.previousTieSet) {
+            if (isRaiseForbidden(withTally.alivePlayers.size, leaders.size)) {
                 s = beginNight(
-                    s.copy(
+                    withTally.copy(
                         voteOutcomeDecidedToday = true,
-                        log = s.log + LogEntry("log_raise_forbidden"),
+                        log = withTally.log + LogEntry("log_raise_forbidden"),
                     ),
                 )
             } else {
-                s = s.copy(
+                s = withTally.copy(
                     phase = Phase.RAISE_VOTE,
                     voteCandidates = leaders,
                     raiseVotesFor = 0,
                 )
             }
         } else {
-            // Перша нічия або нічия серед меншої кількості кандидатів → перестрілка (§4.4.12.1–4.4.12.2)
-            s = s.copy(
+            s = withTally.copy(
                 phase = Phase.REVOTE_SPEECH,
                 voteCandidates = leaders,
                 previousTieSet = leaders,
                 revoteSpeechIndex = 0,
                 speakerId = leaders.first(),
-                log = s.log + LogEntry(
+                log = withTally.log + LogEntry(
                     "log_revote",
-                    listOf(leaders.joinToString { s.player(it).name }),
+                    listOf(leaders.joinToString { withTally.player(it).name }),
                 ),
             )
         }
@@ -412,7 +596,6 @@ class GameViewModel(
                 speakerId = s.voteCandidates[prevIdx],
             )
         } else {
-            // Назад до голосування з усіма кандидатами дня
             s = s.copy(
                 phase = Phase.VOTE,
                 voteCandidates = s.candidates,
@@ -429,14 +612,19 @@ class GameViewModel(
 
     fun submitRaiseVote() {
         if (s.phase != Phase.RAISE_VOTE) return
-        val majority = s.raiseVotesFor > s.alivePlayers.size / 2
+        val alive = s.alivePlayers.size
+        val majority = s.raiseVotesFor > alive / 2
+        val withLog = s.copy(
+            log = s.log + LogEntry("log_raise_tally", listOf(s.raiseVotesFor, alive)),
+        )
         if (majority) {
-            eliminateByVote(s.voteCandidates)
+            s = withLog
+            eliminateByVote(withLog.voteCandidates)
         } else {
             s = beginNight(
-                s.copy(
+                withLog.copy(
                     voteOutcomeDecidedToday = true,
-                    log = s.log + LogEntry("log_raise_failed"),
+                    log = withLog.log + LogEntry("log_raise_failed"),
                 ),
             )
         }
@@ -567,7 +755,6 @@ class GameViewModel(
             s = s.copy(nightStepIndex = s.nightStepIndex - 1)
             return
         }
-        // Крок 0 ночі 2+ → повертаємось до останньої промови або голосування / дня
         val votedIds = s.lastVotedOutIds
         val restoredPlayers = if (votedIds.isNotEmpty()) {
             s.players.map {
@@ -617,8 +804,8 @@ class GameViewModel(
         } else null
 
         val donAlive = s.aliveHolders(Role.DON).firstOrNull()
-        val donFound = donAlive != null && n.donCheck != null &&
-            s.playerOrNull(n.donCheck)?.role == Role.SHERIFF
+        val donCheckTarget = if (donAlive != null) s.playerOrNull(n.donCheck) else null
+        val donFound = donCheckTarget != null && donCheckTarget.role == Role.SHERIFF
 
         val players = if (killedId != null) {
             s.players.map {
@@ -634,10 +821,29 @@ class GameViewModel(
             0
         }
 
-        val logLine = if (killedId == null) {
-            LogEntry("log_no_victims", listOf(s.nightNumber))
-        } else {
-            LogEntry("log_killed", listOf(s.nightNumber, s.player(killedId).name))
+        val logLines = buildList {
+            if (killedId == null) {
+                add(LogEntry("log_no_victims", listOf(s.nightNumber)))
+            } else {
+                add(LogEntry("log_killed", listOf(s.nightNumber, s.player(killedId).name)))
+            }
+            if (donCheckTarget != null) {
+                add(
+                    LogEntry(
+                        if (donFound) "log_don_found" else "log_don_miss",
+                        listOf(donCheckTarget.id + 1, donCheckTarget.name),
+                    ),
+                )
+            }
+            if (sheriffResult != null) {
+                val target = s.player(sheriffResult.first)
+                add(
+                    LogEntry(
+                        "log_sheriff_check",
+                        listOf(target.id + 1, target.name, if (sheriffResult.second.isRed) "червоний" else "чорний"),
+                    ),
+                )
+            }
         }
 
         val updated = s.copy(
@@ -648,17 +854,19 @@ class GameViewModel(
                 donFoundSheriff = donFound,
             ),
             idleNightCount = newIdleCount,
-            log = s.log + logLine,
+            log = s.log + logLines,
         )
 
         // §7.7: 3 ночі поспіль без зміни кількості живих → нічия
         if (killedId == null && newIdleCount >= FiimRules.DRAW_IDLE_NIGHTS) {
-            return updated.copy(
+            val drawn = updated.copy(
                 phase = Phase.GAME_OVER,
                 winner = null,
                 isDraw = true,
                 log = updated.log + LogEntry("win_draw"),
             )
+            saveCurrentGameRecord(drawn)
+            return drawn
         }
 
         val (_, winner) = checkWinState(updated)
@@ -682,6 +890,8 @@ class GameViewModel(
             )
         }
     }
+
+    private val Faction.isRed: Boolean get() = this == Faction.RED
 
     // ------------------------------------------------------------- найкращий хід (§4.5.9, §8.2)
     fun toggleBestMovePick(playerId: Int) {
@@ -888,8 +1098,10 @@ class GameViewModel(
     private fun removePlayerImmediate(playerId: Int, reasonKey: String, newFouls: Int) {
         val p = s.player(playerId)
         val origPhase = s.phase
+        val outcomeAlreadyDecided = s.winner != null || s.isDraw
         val isBeforeNight2 = s.nightNumber < 2
-        val cancelVote = origPhase != Phase.SETUP && origPhase != Phase.DEAL && origPhase != Phase.GAME_OVER
+        val cancelVote = !outcomeAlreadyDecided &&
+            origPhase != Phase.SETUP && origPhase != Phase.DEAL && origPhase != Phase.GAME_OVER
 
         var st = s.copy(
             players = s.players.map {
@@ -906,7 +1118,7 @@ class GameViewModel(
             nominations = s.nominations.filterNot { it.targetId == playerId },
             voteCandidates = s.voteCandidates.filterNot { it == playerId },
             votes = s.votes - playerId,
-            idleNightCount = 0,
+            idleNightCount = if (outcomeAlreadyDecided) s.idleNightCount else 0,
             removedBeforeNight2 = if (isBeforeNight2) s.removedBeforeNight2 + 1 else s.removedBeforeNight2,
             skipVotesRemaining = if (cancelVote) s.skipVotesRemaining + 1 else s.skipVotesRemaining,
             log = s.log + LogEntry(
@@ -915,13 +1127,21 @@ class GameViewModel(
             ),
         )
 
+        // §7.9: якщо результат гри вже вирішено (триває останнє слово), результат не змінюється й промову не обриваємо!
+        if (outcomeAlreadyDecided) {
+            s = st
+            if (origPhase == Phase.GAME_OVER) {
+                saveCurrentGameRecord(st)
+            }
+            return
+        }
+
         val (isOver, winner) = checkWinState(st)
         if (isOver) {
             s = enterGameOver(st, winner)
             return
         }
 
-        // §7.1: вилучення під час голосування/перестрілки/підйому скасовує поточне голосування.
         if ((origPhase == Phase.VOTE || origPhase == Phase.REVOTE_SPEECH || origPhase == Phase.RAISE_VOTE) &&
             !st.voteOutcomeDecidedToday
         ) {
@@ -935,7 +1155,6 @@ class GameViewModel(
             return
         }
 
-        // Якщо вилучили поточного мовця дня — переходимо далі.
         if (origPhase == Phase.DAY && st.speakerId == playerId) {
             val next = advanceToNextSpeaker(st.copy(spokenIds = st.spokenIds + playerId))
             st = if (next.speakerId == null) finishDaySpeeches(next) else next
@@ -975,14 +1194,16 @@ class GameViewModel(
     /** §6.8: Поразка протилежній команді (ППК). */
     fun awardOppositeTeamVictory(offendingFaction: Faction) {
         val winner = if (offendingFaction == Faction.RED) Faction.BLACK else Faction.RED
-        s = s.copy(
+        val finished = s.copy(
             phase = Phase.GAME_OVER,
             winner = winner,
             isDraw = false,
             ppkReason = true,
             lastSpeechQueue = emptyList(),
-            log = s.log + LogEntry("log_ppk", listOf(winnerKey(winner))),
+            log = s.log + LogEntry("log_ppk", listOf(if (winner == Faction.RED) "місто" else "мафія")),
         )
+        s = finished
+        saveCurrentGameRecord(finished)
     }
 
     // ------------------------------------------------------------- перемога (§1.4)
@@ -1002,12 +1223,14 @@ class GameViewModel(
         val log = if (winner != null && state.log.lastOrNull()?.key != winnerKey(winner)) {
             state.log + LogEntry(winnerKey(winner))
         } else state.log
-        return state.copy(
+        val finished = state.copy(
             phase = Phase.GAME_OVER,
             winner = winner,
             isDraw = winner == null && state.isDraw,
             log = log,
         )
+        saveCurrentGameRecord(finished)
+        return finished
     }
 
     fun backToSetup() {

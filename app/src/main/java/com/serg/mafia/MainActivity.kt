@@ -45,6 +45,7 @@ import com.serg.mafia.audio.MusicController
 import com.serg.mafia.audio.Sfx
 import com.serg.mafia.audio.Track
 import com.serg.mafia.crash.CrashReporter
+import com.serg.mafia.data.PrefsMafiaStore
 import com.serg.mafia.model.GameViewModel
 import com.serg.mafia.model.Phase
 import com.serg.mafia.ui.BestMoveScreen
@@ -84,6 +85,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CrashReporter.init(this)
+        vm.attachStore(PrefsMafiaStore(this))
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),

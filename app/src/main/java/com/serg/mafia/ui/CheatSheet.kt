@@ -61,8 +61,8 @@ fun CheatSheetDialog(vm: GameViewModel, onDismiss: () -> Unit) {
             Column {
                 if (showLog) {
                     LazyColumn(Modifier.heightIn(max = 460.dp)) {
-                        items(s.log.reversed()) { entry ->
-                            val line = t(entry.key, *entry.args.toTypedArray())
+                        items(s.log) { entry ->
+                            val line = formatLogLine(entry)
                             Text(
                                 line,
                                 color = if (line.startsWith("—")) Gold else Color(0xFFEDE7F2),

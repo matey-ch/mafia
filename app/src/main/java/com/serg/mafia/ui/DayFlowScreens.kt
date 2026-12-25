@@ -149,7 +149,7 @@ fun VoteScreen(vm: GameViewModel) {
 
     Screen(
         title = if (s.previousTieSet.isNotEmpty()) t("revote_vote_title") else t("vote_title"),
-        subtitle = t("vote_sub", s.dayNumber, s.alivePlayers.size),
+        subtitle = t("vote_sub_counts", s.dayNumber, vm.totalCastVotes, s.alivePlayers.size),
         bottom = {
             Column {
                 if (uncast > 0 && candidates.isNotEmpty()) {
@@ -210,7 +210,9 @@ fun VoteScreen(vm: GameViewModel) {
                             )
                         }
                     }
-                    VoteStep(false, t("vote_minus", p.name)) { vm.setVote(id, votes - 1) }
+                    VoteStep(false, t("vote_minus", p.name), enabled = votes > 0) {
+                        vm.setVote(id, votes - 1)
+                    }
                     Text(
                         "$votes",
                         color = if (isLeader) ErrorRed else Gold,
@@ -219,7 +221,9 @@ fun VoteScreen(vm: GameViewModel) {
                         modifier = Modifier.width(44.dp),
                         textAlign = TextAlign.Center,
                     )
-                    VoteStep(true, t("vote_plus", p.name)) { vm.setVote(id, votes + 1) }
+                    VoteStep(true, t("vote_plus", p.name), enabled = uncast > 0) {
+                        vm.setVote(id, votes + 1)
+                    }
                 }
             }
         }
@@ -306,20 +310,25 @@ fun RaiseVoteScreen(vm: GameViewModel) {
 }
 
 @Composable
-private fun VoteStep(isAdd: Boolean, contentDesc: String, onClick: () -> Unit) {
+private fun VoteStep(
+    isAdd: Boolean,
+    contentDesc: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
     Box(
         Modifier
             .size(48.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(Surface2)
-            .clickable(role = Role.Button, onClick = onClick)
+            .background(if (enabled) Surface2 else Surface2.copy(alpha = 0.45f))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             if (isAdd) Icons.Filled.Add else Icons.Filled.Remove,
             contentDescription = contentDesc,
-            tint = Gold,
+            tint = if (enabled) Gold else Muted.copy(alpha = 0.5f),
         )
     }
 }
@@ -327,6 +336,9 @@ private fun VoteStep(isAdd: Boolean, contentDesc: String, onClick: () -> Unit) {
 @Composable
 fun GameOverScreen(vm: GameViewModel) {
     val s = vm.s
+    var protocolOpen by remember { mutableStateOf(false) }
+    var logOpen by remember { mutableStateOf(false) }
+
     val heading = when {
         s.isDraw -> t("win_draw")
         s.winner != null -> t(winnerKey(s.winner))
@@ -338,10 +350,19 @@ fun GameOverScreen(vm: GameViewModel) {
         else -> Gold
     }
 
+    val record = vm.currentGameRecord
+
     Screen(
         title = t("game_over"),
         bottom = {
             Column {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GhostButton(t("history_log_btn"), Modifier.weight(1f)) { logOpen = true }
+                    if (record != null) {
+                        GhostButton(t("protocol_btn"), Modifier.weight(1f)) { protocolOpen = true }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
                 BigButton(t("new_game_same")) { vm.newGameSameTable() }
                 if (s.lastSpeechQueue.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
@@ -364,18 +385,15 @@ fun GameOverScreen(vm: GameViewModel) {
                 if (s.bestMovePlayerId != null && s.bestMovePicks.isNotEmpty()) {
                     val bmPlayer = s.player(s.bestMovePlayerId)
                     val hits = s.bestMoveBlackHits
-                    val bonus = when (hits) {
-                        3 -> "+0.7"
-                        2 -> "+0.5"
-                        else -> "0"
-                    }
+                    val bmPts = s.bestMoveBonus
+                    val bonusText = if (bmPts > 0.0) "+${com.serg.mafia.model.formatPoints(bmPts)}" else "0"
                     Text(
                         t(
                             "best_move_result",
                             bmPlayer.name,
                             s.bestMovePicks.sorted().joinToString { "${it + 1}" },
                             hits,
-                            bonus,
+                            bonusText,
                         ),
                         color = Gold,
                         fontSize = 13.sp,
@@ -389,13 +407,34 @@ fun GameOverScreen(vm: GameViewModel) {
                 }
             }
             items(s.players, key = { it.id }) { p ->
+                val pRec = record?.players?.firstOrNull { it.seat == p.id + 1 }
+                val pts = if (record != null && pRec != null) {
+                    com.serg.mafia.model.formatPoints(record.gameTotalWithoutComp(pRec))
+                } else null
                 PlayerRow(
                     player = p,
                     badge = t(p.role.titleKey),
                     badgeColor = factionColor(p.role.faction),
-                    trailing = if (p.alive) t("survived") else null,
+                    trailing = pts ?: if (p.alive) t("survived") else null,
+                    trailingColor = if (pts != null) Gold else Muted,
                 )
             }
         }
+    }
+
+    if (logOpen) {
+        GameLogDialog(
+            title = t("journal_title"),
+            log = s.log,
+            onDismiss = { logOpen = false },
+        )
+    }
+
+    if (protocolOpen && record != null) {
+        ProtocolDialog(
+            record = record,
+            onSave = { updated -> vm.updateGameRecord(updated) },
+            onDismiss = { protocolOpen = false },
+        )
     }
 }

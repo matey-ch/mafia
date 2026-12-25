@@ -52,7 +52,15 @@ fun MorningScreen(vm: GameViewModel) {
     Screen(
         title = t("morning_title"),
         subtitle = t("morning_sub", s.nightNumber),
-        bottom = { BigButton(t("start_day")) { vm.startDay() } },
+        bottom = {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GhostButton(t("back"), Modifier.weight(1f)) { vm.morningBack() }
+                BigButton(
+                    if (killed.isNotEmpty()) t("to_last_speech") else t("start_day"),
+                    Modifier.weight(2f),
+                ) { vm.startDay() }
+            }
+        },
     ) {
         Column(
             Modifier
@@ -135,8 +143,9 @@ fun VoteScreen(vm: GameViewModel) {
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    GhostButton(t("back"), Modifier.weight(0.8f)) { vm.voteBack() }
                     GhostButton(t("add_player"), Modifier.weight(1f)) { addOpen = true }
-                    GhostButton(t("nobody_out"), Modifier.weight(1f)) { skipConfirmOpen = true }
+                    GhostButton(t("nobody_out"), Modifier.weight(1.1f)) { skipConfirmOpen = true }
                 }
             }
         },
@@ -266,6 +275,10 @@ fun GameOverScreen(vm: GameViewModel) {
         bottom = {
             Column {
                 BigButton(t("new_game_same")) { vm.newGameSameTable() }
+                if (s.lastSpeechQueue.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    GhostButton(t("back_to_last_speech"), Modifier.fillMaxWidth()) { vm.gameOverBack() }
+                }
                 Spacer(Modifier.height(8.dp))
                 GhostButton(t("change_setup"), Modifier.fillMaxWidth()) { vm.backToSetup() }
             }

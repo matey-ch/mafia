@@ -303,10 +303,13 @@ private val UK = mapOf(
     "log_blocked" to "Метелик заблокував %s",
     "log_no_victims" to "Ніч %d: жертв немає",
     "log_killed" to "Ніч %d: загинув(ла) %s",
-    "log_skip_speech" to "%s пропускає промову (2 фоли)",
+    "log_skip_speech" to "%s пропускає промову (фоли)",
     "log_foul1" to "%s: фол 1 — попередження",
     "log_foul2" to "%s: фол 2 — пропускає найближчу промову",
     "log_foul3" to "%s: фол 3 — вибуває з гри",
+    "log_foul_warn" to "%s: фол %d — попередження",
+    "log_skip_speech_set" to "%s: фол %d — пропускає найближчу промову",
+    "log_foul_out" to "%s: фол %d — вибуває з гри",
     "log_foul_removed" to "%s: фол знято (лишилось %d)",
     "log_nominate" to "%s виставляє %s",
     "log_nomination_cleared" to "%s знімає виставлення %s",
@@ -314,8 +317,29 @@ private val UK = mapOf(
     "log_vote_nobody" to "Голосування: ніхто не вибув",
     "log_no_nominations" to "Нікого не виставили — день без голосування",
     "death_night" to "убитий уночі",
-    "death_fouls" to "3 фоли",
+    "death_fouls" to "за фолами",
     "death_vote" to "голосування",
+    // налаштування фолів і нічних таймерів
+    "fouls_skip_setting" to "Пропуск промови після фолів",
+    "fouls_kill_setting" to "Вибування після фолів",
+    "off" to "Вимк.",
+    "night_mafia_time" to "Ніч: мафія",
+    "night_role_time" to "Ніч: інші ролі",
+    "fouls_rule_dynamic" to "%d — пропуск промови · %d — вибування",
+    "fouls_rule_no_skip" to "%d — вибування",
+    "foul_out_confirm_title" to "Фол %d — вибування",
+    "foul_out_confirm_body" to "Гравець %s отримує %d-й фол і вибуває. Підтвердити?",
+    // нічні заглушки
+    "role_dead_night" to "Роль вибула з гри",
+    "role_dead_night_hint" to "Зробіть паузу, щоб не видати вибулого, та йдіть далі",
+    "blocked_night_hint" to "Список цілей сховано, щоб випадково не застосувати дію",
+    // остання промова
+    "to_last_speech" to "До останньої промови",
+    "last_speech_title" to "Остання промова",
+    "last_speech_sub" to "Гравець %d з %d",
+    "last_speech_label" to "Останнє слово",
+    "game_ended_after_speech" to "Після цієї промови партія завершиться",
+    "back_to_last_speech" to "Назад до останньої промови",
 )
 
 private val RU = mapOf(
@@ -534,10 +558,13 @@ private val RU = mapOf(
     "log_blocked" to "Бабочка заблокировала %s",
     "log_no_victims" to "Ночь %d: жертв нет",
     "log_killed" to "Ночь %d: погиб(ла) %s",
-    "log_skip_speech" to "%s пропускает речь (2 фола)",
+    "log_skip_speech" to "%s пропускает речь (фолы)",
     "log_foul1" to "%s: фол 1 — предупреждение",
     "log_foul2" to "%s: фол 2 — пропускает ближайшую речь",
     "log_foul3" to "%s: фол 3 — выбывает из игры",
+    "log_foul_warn" to "%s: фол %d — предупреждение",
+    "log_skip_speech_set" to "%s: фол %d — пропускает ближайшую речь",
+    "log_foul_out" to "%s: фол %d — выбывает из игры",
     "log_foul_removed" to "%s: фол снят (осталось %d)",
     "log_nominate" to "%s выставляет %s",
     "log_nomination_cleared" to "%s снимает выставление %s",
@@ -545,7 +572,7 @@ private val RU = mapOf(
     "log_vote_nobody" to "Голосование: никто не выбыл",
     "log_no_nominations" to "Никого не выставили — день без голосования",
     "death_night" to "убит ночью",
-    "death_fouls" to "3 фола",
+    "death_fouls" to "по фолам",
     "death_vote" to "голосование",
     // музыка
     "music_toggle_on" to "Включить музыку",
@@ -571,6 +598,27 @@ private val RU = mapOf(
     "time_more" to "Больше времени",
     // раздача ролей
     "show_role" to "Показать роль",
+    // настройка фолов и ночных таймеров
+    "fouls_skip_setting" to "Пропуск речи после фолов",
+    "fouls_kill_setting" to "Выбывание после фолов",
+    "off" to "Выкл.",
+    "night_mafia_time" to "Ночь: мафия",
+    "night_role_time" to "Ночь: другие роли",
+    "fouls_rule_dynamic" to "%d — пропуск речи · %d — выбывание",
+    "fouls_rule_no_skip" to "%d — выбывание",
+    "foul_out_confirm_title" to "Фол %d — выбывание",
+    "foul_out_confirm_body" to "Игрок %s получает %d-й фол и выбывает. Подтвердить?",
+    // ночные заглушки
+    "role_dead_night" to "Роль выбыла из игры",
+    "role_dead_night_hint" to "Сделайте паузу, чтобы не выдавать выбывшего, и идите дальше",
+    "blocked_night_hint" to "Список целей скрыт, чтобы случайно не применить действие",
+    // последняя речь
+    "to_last_speech" to "К последней речи",
+    "last_speech_title" to "Последняя речь",
+    "last_speech_sub" to "Игрок %d из %d",
+    "last_speech_label" to "Последнее слово",
+    "game_ended_after_speech" to "После этой речи партия завершится",
+    "back_to_last_speech" to "Назад к последней речи",
 )
 
 private val EN = mapOf(
@@ -789,10 +837,13 @@ private val EN = mapOf(
     "log_blocked" to "The butterfly blocked %s",
     "log_no_victims" to "Night %d: no victims",
     "log_killed" to "Night %d: %s died",
-    "log_skip_speech" to "%s skips the speech (2 fouls)",
+    "log_skip_speech" to "%s skips the speech (fouls)",
     "log_foul1" to "%s: foul 1 — warning",
     "log_foul2" to "%s: foul 2 — skips the next speech",
     "log_foul3" to "%s: foul 3 — out of the game",
+    "log_foul_warn" to "%s: foul %d — warning",
+    "log_skip_speech_set" to "%s: foul %d — skips the next speech",
+    "log_foul_out" to "%s: foul %d — out of the game",
     "log_foul_removed" to "%s: foul cleared (%d left)",
     "log_nominate" to "%s nominates %s",
     "log_nomination_cleared" to "%s withdraws the nomination of %s",
@@ -800,7 +851,7 @@ private val EN = mapOf(
     "log_vote_nobody" to "Vote: nobody left the game",
     "log_no_nominations" to "Nobody was nominated — day without a vote",
     "death_night" to "killed at night",
-    "death_fouls" to "3 fouls",
+    "death_fouls" to "on fouls",
     "death_vote" to "vote",
     // music
     "music_toggle_on" to "Enable music",
@@ -826,6 +877,27 @@ private val EN = mapOf(
     "time_more" to "More time",
     // deal screen
     "show_role" to "Show role",
+    // foul settings & night timers
+    "fouls_skip_setting" to "Speech skip after fouls",
+    "fouls_kill_setting" to "Out after fouls",
+    "off" to "Off",
+    "night_mafia_time" to "Night: mafia",
+    "night_role_time" to "Night: other roles",
+    "fouls_rule_dynamic" to "%d — speech skipped · %d — out",
+    "fouls_rule_no_skip" to "%d — out",
+    "foul_out_confirm_title" to "Foul %d — out",
+    "foul_out_confirm_body" to "Player %s gets foul #%d and is out. Confirm?",
+    // night placeholders
+    "role_dead_night" to "Role is out of the game",
+    "role_dead_night_hint" to "Pause briefly to keep it hidden, then continue",
+    "blocked_night_hint" to "Target list is hidden so the action cannot be triggered",
+    // last speech
+    "to_last_speech" to "To last speech",
+    "last_speech_title" to "Last speech",
+    "last_speech_sub" to "Player %d of %d",
+    "last_speech_label" to "Last words",
+    "game_ended_after_speech" to "The game will end after this speech",
+    "back_to_last_speech" to "Back to last speech",
 )
 
 val STRINGS: Map<Lang, Map<String, String>> = mapOf(Lang.UK to UK, Lang.RU to RU, Lang.EN to EN)

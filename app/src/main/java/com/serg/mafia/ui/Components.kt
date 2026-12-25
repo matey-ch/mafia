@@ -71,6 +71,7 @@ import com.serg.mafia.model.Role
 import kotlinx.coroutines.delay
 
 val LocalMusic = staticCompositionLocalOf<MusicController> { error("music controller is not provided") }
+val LocalHeaderActions = staticCompositionLocalOf<@Composable () -> Unit> { {} }
 
 @Composable
 fun Screen(
@@ -79,6 +80,7 @@ fun Screen(
     bottom: @Composable (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
+    val headerActions = LocalHeaderActions.current
     Column(
         Modifier
             .fillMaxSize()
@@ -86,26 +88,30 @@ fun Screen(
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
-        // Справа поверх шапки висят иконки ведущего (домой / шпаргалка / музыка) —
-        // оставляем им місце 132dp (три іконки по 44dp), інакше на вузькому екрані вони наїжджають на заголовок.
-        Text(
-            title,
-            style = MaterialTheme.typography.headlineMedium,
-            color = Color(0xFFEDE7F2),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(end = 132.dp),
-        )
-        if (subtitle != null) {
-            Spacer(Modifier.height(4.dp))
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = Muted,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(end = 132.dp),
-            )
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = Color(0xFFEDE7F2),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (subtitle != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Muted,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            headerActions()
         }
         Spacer(Modifier.height(14.dp))
         Box(Modifier.weight(1f)) { content() }
@@ -323,6 +329,7 @@ fun SpeechTimer(
     totalSeconds: Int,
     key: Any,
     autoStart: Boolean = false,
+    compact: Boolean = false,
     onFinished: () -> Unit = {},
 ) {
     var remaining by rememberSaveable(key) { mutableIntStateOf(totalSeconds) }
@@ -342,12 +349,68 @@ fun SpeechTimer(
     }
 
     val progress = if (totalSeconds == 0) 0f else remaining / totalSeconds.toFloat()
+    val warnAt = if (totalSeconds <= 15) 3 else 10
+    val isLow = remaining <= warnAt
+
+    if (compact) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(Surface1)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "%d:%02d".format(remaining / 60, remaining % 60),
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isLow) ErrorRed else Color(0xFFEDE7F2),
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = { running = !running }) {
+                    Icon(
+                        if (running) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = if (running) t("pause") else t("start"),
+                        tint = Gold,
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        running = false
+                        remaining = totalSeconds
+                        fired = false
+                    },
+                ) {
+                    Icon(
+                        Icons.Filled.Refresh,
+                        contentDescription = t("reset"),
+                        tint = Moon,
+                    )
+                }
+            }
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp)),
+                color = if (isLow) Blood else Gold,
+                trackColor = Surface2,
+            )
+        }
+        return
+    }
+
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
         Text(
             "%d:%02d".format(remaining / 60, remaining % 60),
             fontSize = 56.sp,
             fontWeight = FontWeight.Bold,
-            color = if (remaining <= 10) ErrorRed else Color(0xFFEDE7F2),
+            color = if (isLow) ErrorRed else Color(0xFFEDE7F2),
         )
         Spacer(Modifier.height(6.dp))
         LinearProgressIndicator(
@@ -356,7 +419,7 @@ fun SpeechTimer(
                 .fillMaxWidth()
                 .height(6.dp)
                 .clip(RoundedCornerShape(3.dp)),
-            color = if (remaining <= 10) Blood else Gold,
+            color = if (isLow) Blood else Gold,
             trackColor = Surface2,
         )
         Spacer(Modifier.height(12.dp))

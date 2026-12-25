@@ -298,6 +298,8 @@ class GameLogicTest {
         assertEquals(listOf(candidate.id), vm.voteLeaders)
         vm.eliminate(candidate.id)
         assertFalse(vm.s.player(candidate.id).alive)
+        assertEquals(Phase.LAST_SPEECH, vm.s.phase)
+        vm.finishLastSpeech()
         assertEquals(Phase.NIGHT, vm.s.phase)
     }
 
@@ -313,9 +315,13 @@ class GameLogicTest {
                 vm.nominate(vm.s.alivePlayers.first { !it.role.isBlack }.id, b.id)
                 vm.setVote(b.id, 3)
                 vm.eliminate(b.id)
+                if (vm.s.phase == Phase.LAST_SPEECH) vm.finishLastSpeech()
                 if (vm.s.phase == Phase.NIGHT) {
                     repeat(vm.s.nightSteps.size) { vm.nightNext() }
-                    if (vm.s.phase == Phase.MORNING) vm.startDay()
+                    if (vm.s.phase == Phase.MORNING) {
+                        vm.startDay()
+                        while (vm.s.phase == Phase.LAST_SPEECH) vm.finishLastSpeech()
+                    }
                 }
             }
         }
@@ -336,6 +342,7 @@ class GameLogicTest {
                 repeat(vm.s.nightSteps.size) { vm.nightNext() }
             }
             if (vm.s.phase == Phase.MORNING) vm.startDay()
+            while (vm.s.phase == Phase.LAST_SPEECH) vm.finishLastSpeech()
             if (vm.s.phase == Phase.DAY) vm.finishSpeechRound()
         }
         assertEquals(Faction.BLACK, vm.s.winner)
@@ -355,8 +362,10 @@ class GameLogicTest {
         vm.addFoul(lastSpeaker)
         vm.addFoul(lastSpeaker)
         vm.addFoul(lastSpeaker)
-        // Игрок должен выбыть, а фаза должна автоматически смениться на NIGHT (для intro_day)
+        // Игрок выбыл, получает последнюю речь, затем фаза сменяется на NIGHT (для intro_day)
         assertFalse(vm.s.player(lastSpeaker).alive)
+        assertEquals(Phase.LAST_SPEECH, vm.s.phase)
+        vm.finishLastSpeech()
         assertEquals(Phase.NIGHT, vm.s.phase)
     }
 
@@ -377,6 +386,8 @@ class GameLogicTest {
         val lastSpeaker = vm.s.speakerId!!
         vm.addFoul(lastSpeaker); vm.addFoul(lastSpeaker); vm.addFoul(lastSpeaker)
         assertFalse(vm.s.player(lastSpeaker).alive)
+        assertEquals(Phase.LAST_SPEECH, vm.s.phase)
+        vm.finishLastSpeech()
         // Круг закрыт, есть выставленные -> должен начаться VOTE
         assertEquals(Phase.VOTE, vm.s.phase)
     }
@@ -399,6 +410,9 @@ class GameLogicTest {
         // Кандидат c1 получает 3 фола
         vm.addFoul(c1); vm.addFoul(c1); vm.addFoul(c1)
         assertFalse(vm.s.player(c1).alive)
+        assertEquals(Phase.LAST_SPEECH, vm.s.phase)
+        vm.finishLastSpeech()
+        assertEquals(Phase.VOTE, vm.s.phase)
         // c1 должен быть удалён из votes и не быть лидером голосования
         assertFalse(vm.s.votes.containsKey(c1))
         assertEquals(listOf(c2), vm.voteLeaders)
@@ -414,6 +428,7 @@ class GameLogicTest {
         // Устраняем всех мирных через фолы
         reds.forEach {
             vm.addFoul(it.id); vm.addFoul(it.id); vm.addFoul(it.id)
+            while (vm.s.phase == Phase.LAST_SPEECH) vm.finishLastSpeech()
         }
         // Мафия и маньяк стреляют друг в друга
         vm.chooseNightTarget(Role.MAFIA, maniac)
@@ -421,7 +436,15 @@ class GameLogicTest {
         repeat(vm.s.nightSteps.size) { vm.nightNext() }
         assertEquals(0, vm.s.alivePlayers.size)
         assertNull("Город не может победить, когда все мирные мертвы", vm.s.winner)
+        // Сначала утро и последние речи погибших, затем GAME_OVER
+        assertEquals(Phase.MORNING, vm.s.phase)
+        vm.startDay()
+        assertEquals(Phase.LAST_SPEECH, vm.s.phase)
+        assertEquals(2, vm.s.lastSpeechQueue.size)
+        vm.finishLastSpeech()
+        vm.finishLastSpeech()
         assertEquals(Phase.GAME_OVER, vm.s.phase)
+        assertNull(vm.s.winner)
     }
 
     @Test
@@ -431,6 +454,7 @@ class GameLogicTest {
         val reds = vm.s.players.filter { !it.role.isBlack && it.role != Role.MANIAC }
         reds.forEach {
             vm.addFoul(it.id); vm.addFoul(it.id); vm.addFoul(it.id)
+            while (vm.s.phase == Phase.LAST_SPEECH) vm.finishLastSpeech()
         }
         assertEquals(2, vm.s.alivePlayers.size)
         assertNull("При 1 мафии и 1 маньяке мафия не имеет большинства", vm.s.winner)
@@ -626,11 +650,14 @@ class GameLogicTest {
         vm.introBack()
         assertEquals(0, vm.s.introStepIndex)
 
-        // Ночь: шаг вперёд и назад
+        // Ночь: шаг назад на 0 возвращает в INTRO_DAY (и можно снова вперёд)
         vm.finishIntro(); vm.finishSpeechRound()
         assertEquals(Phase.NIGHT, vm.s.phase)
         assertEquals(0, vm.s.nightStepIndex)
         vm.nightBack()
+        assertEquals(Phase.INTRO_DAY, vm.s.phase)
+        vm.finishSpeech()
+        assertEquals(Phase.NIGHT, vm.s.phase)
         assertEquals(0, vm.s.nightStepIndex)
         if (vm.s.nightSteps.size > 1) {
             vm.nightNext()
@@ -649,12 +676,180 @@ class GameLogicTest {
         assertFalse(SecurityUtils.isSecureScreen(Phase.SETUP, cheatOpen = false))
         assertFalse(SecurityUtils.isSecureScreen(Phase.DAY, cheatOpen = false))
         assertFalse(SecurityUtils.isSecureScreen(Phase.VOTE, cheatOpen = false))
+        assertFalse(SecurityUtils.isSecureScreen(Phase.LAST_SPEECH, cheatOpen = false))
         assertFalse(SecurityUtils.isSecureScreen(Phase.MORNING, cheatOpen = false))
         assertFalse(SecurityUtils.isSecureScreen(Phase.GAME_OVER, cheatOpen = false))
 
         assertTrue(SecurityUtils.isSecureScreen(Phase.SETUP, cheatOpen = true))
         assertTrue(SecurityUtils.isSecureScreen(Phase.DAY, cheatOpen = true))
         assertTrue(SecurityUtils.isSecureScreen(Phase.VOTE, cheatOpen = true))
+    }
+
+    @Test
+    fun `настраиваемые пороги фолов работают корректно`() {
+        val vm = GameViewModel().apply {
+            updateSetup {
+                Setup(
+                    playerCount = 8,
+                    names = com.serg.mafia.model.defaultNames(8),
+                    withDoctor = false,
+                    withSheriff = false,
+                    foulsToSkipSpeech = 3,
+                    foulsToKill = 4,
+                )
+            }
+            startDeal()
+        }
+        vm.finishDeal(); vm.finishIntro(); vm.finishSpeechRound()
+        val p = vm.s.players.first { it.role == Role.CIVILIAN }
+        vm.addFoul(p.id)
+        vm.addFoul(p.id)
+        assertFalse(vm.s.player(p.id).speechSkipPending)
+        assertTrue(vm.s.player(p.id).alive)
+        // 3-й фол даёт пропуск речи, но не смерть
+        vm.addFoul(p.id)
+        assertTrue(vm.s.player(p.id).speechSkipPending)
+        assertTrue(vm.s.player(p.id).alive)
+        // 4-й фол выводит из игры и отправляет на последнюю речь
+        vm.addFoul(p.id)
+        assertFalse(vm.s.player(p.id).alive)
+        assertEquals(Phase.LAST_SPEECH, vm.s.phase)
+        // Откат 4-го фола возвращает игрока в игру
+        vm.removeFoul(p.id)
+        assertTrue(vm.s.player(p.id).alive)
+        assertEquals(3, vm.s.player(p.id).fouls)
+        assertEquals(Phase.NIGHT, vm.s.phase)
+    }
+
+    @Test
+    fun `отключение пропуска речи за фолы при foulsToSkipSpeech = 0`() {
+        val vm = GameViewModel().apply {
+            updateSetup {
+                Setup(
+                    playerCount = 8,
+                    names = com.serg.mafia.model.defaultNames(8),
+                    withDoctor = false,
+                    withSheriff = false,
+                    foulsToSkipSpeech = 0,
+                    foulsToKill = 3,
+                )
+            }
+            startDeal()
+        }
+        vm.finishDeal(); vm.finishIntro(); vm.finishSpeechRound()
+        val p = vm.s.players.first { it.role == Role.CIVILIAN }
+        vm.addFoul(p.id)
+        vm.addFoul(p.id)
+        assertFalse(vm.s.player(p.id).speechSkipPending)
+        assertTrue(vm.s.player(p.id).alive)
+        vm.addFoul(p.id)
+        assertFalse(vm.s.player(p.id).alive)
+    }
+
+    @Test
+    fun `шаг назад работает на речах, утре, голосовании и после последней речи`() {
+        val vm = game(players = 8, doctor = false, sheriff = false)
+        vm.finishDeal(); vm.finishIntro()
+        assertEquals(Phase.INTRO_DAY, vm.s.phase)
+        val s0 = vm.s.speakerId!!
+        vm.finishSpeech()
+        val s1 = vm.s.speakerId!!
+        assertTrue(s0 != s1)
+        vm.speechBack()
+        assertEquals(s0, vm.s.speakerId)
+        vm.speechBack()
+        assertEquals(Phase.INTRO_NIGHT, vm.s.phase)
+
+        // Вперёд до утра с жертвой и назад в ночь (жертва оживает)
+        vm.introNext()
+        vm.finishSpeechRound()
+        val victim = vm.s.players.first { it.role == Role.CIVILIAN }
+        vm.chooseNightTarget(Role.MAFIA, victim.id)
+        repeat(vm.s.nightSteps.size) { vm.nightNext() }
+        assertEquals(Phase.MORNING, vm.s.phase)
+        assertFalse(vm.s.player(victim.id).alive)
+
+        vm.morningBack()
+        assertEquals(Phase.NIGHT, vm.s.phase)
+        assertTrue(vm.s.player(victim.id).alive)
+
+        // Снова в утро -> последняя речь -> назад в утро
+        vm.nightNext()
+        assertEquals(Phase.MORNING, vm.s.phase)
+        vm.startDay()
+        assertEquals(Phase.LAST_SPEECH, vm.s.phase)
+        assertEquals(victim.id, vm.s.speakerId)
+        vm.lastSpeechBack()
+        assertEquals(Phase.MORNING, vm.s.phase)
+
+        // В день -> выставление -> голосование -> назад к последнему говорящему
+        vm.startDay()
+        vm.finishLastSpeech()
+        assertEquals(Phase.DAY, vm.s.phase)
+        val dayFirst = vm.s.speakerId!!
+        val nominee = vm.s.alivePlayers.first { it.id != dayFirst }
+        vm.nominate(dayFirst, nominee.id)
+        vm.finishSpeechRound()
+        assertEquals(Phase.VOTE, vm.s.phase)
+        vm.voteBack()
+        assertEquals(Phase.DAY, vm.s.phase)
+        assertEquals(listOf(nominee.id), vm.s.candidates)
+    }
+
+    @Test
+    fun `выбывшая активная роль остаётся шагом ночи`() {
+        val vm = game(players = 8, doctor = true, sheriff = true)
+        vm.finishDeal(); vm.finishIntro(); vm.finishSpeechRound()
+        val doctor = vm.s.players.first { it.role == Role.DOCTOR }
+        vm.chooseNightTarget(Role.MAFIA, doctor.id)
+        repeat(vm.s.nightSteps.size) { vm.nightNext() }
+        assertFalse(vm.s.player(doctor.id).alive)
+        vm.startDay()
+        vm.finishLastSpeech()
+        vm.finishSpeechRound()
+        assertEquals(Phase.NIGHT, vm.s.phase)
+        assertTrue(
+            "Доктор должен оставаться шагом ночи для отображения заглушки",
+            vm.s.nightSteps.any { it.role == Role.DOCTOR },
+        )
+    }
+
+    @Test
+    fun `победный ход оставляет последнюю речь перед GAME_OVER и позволяет вернуться назад`() {
+        val vm = game(players = 6, doctor = false, sheriff = false)
+        vm.finishDeal(); vm.finishIntro(); vm.finishSpeechRound()
+        repeat(vm.s.nightSteps.size) { vm.nightNext() }
+        vm.startDay()
+        val blacks = vm.s.players.filter { it.role.isBlack }
+        // Выгоняем предпоследнего чёрного
+        vm.nominate(vm.s.alivePlayers.first { !it.role.isBlack }.id, blacks[0].id)
+        vm.setVote(blacks[0].id, 3)
+        vm.eliminate(blacks[0].id)
+        vm.finishLastSpeech()
+        // Ночь без жертв -> день
+        repeat(vm.s.nightSteps.size) { vm.nightNext() }
+        vm.startDay()
+        // Выгоняем последнего чёрного — сначала LAST_SPEECH, потом GAME_OVER
+        vm.nominate(vm.s.alivePlayers.first { !it.role.isBlack }.id, blacks[1].id)
+        vm.setVote(blacks[1].id, 3)
+        vm.eliminate(blacks[1].id)
+        assertEquals(Phase.LAST_SPEECH, vm.s.phase)
+        assertEquals(Faction.RED, vm.s.winner)
+        vm.finishLastSpeech()
+        assertEquals(Phase.GAME_OVER, vm.s.phase)
+        assertEquals(Faction.RED, vm.s.winner)
+        vm.gameOverBack()
+        assertEquals(Phase.LAST_SPEECH, vm.s.phase)
+        assertEquals(blacks[1].id, vm.s.speakerId)
+    }
+
+    @Test
+    fun `дефолтные таймеры ночи равны 60 с для мафии и 10 с для остальных ролей`() {
+        val setup = Setup()
+        assertEquals(60, setup.mafiaNightSeconds)
+        assertEquals(10, setup.roleNightSeconds)
+        assertEquals(2, setup.foulsToSkipSpeech)
+        assertEquals(3, setup.foulsToKill)
     }
 
     @Test

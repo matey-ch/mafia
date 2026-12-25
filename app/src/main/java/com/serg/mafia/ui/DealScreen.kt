@@ -5,8 +5,10 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -46,9 +48,21 @@ fun DealScreen(vm: GameViewModel) {
         title = t("deal_title"),
         subtitle = t("deal_sub", s.dealIndex + 1, s.players.size),
         bottom = {
-            BigButton(if (seen) t("memorized") else t("look_first"), enabled = seen) {
-                held = false
-                vm.dealNext()
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (s.dealIndex > 0) {
+                    GhostButton(t("back"), Modifier.weight(1f)) {
+                        held = false
+                        vm.dealBack()
+                    }
+                }
+                BigButton(
+                    if (seen) t("memorized") else t("look_first"),
+                    Modifier.weight(2f),
+                    enabled = seen,
+                ) {
+                    held = false
+                    vm.dealNext()
+                }
             }
         },
     ) {

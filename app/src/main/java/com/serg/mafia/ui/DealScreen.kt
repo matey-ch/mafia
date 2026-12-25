@@ -4,15 +4,23 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,14 +49,27 @@ fun DealScreen(vm: GameViewModel) {
     var held by remember(s.dealIndex) { mutableStateOf(false) }
     var seen by rememberSaveable(s.dealIndex) { mutableStateOf(false) }
     val showRoleLabel = t("show_role")
+    val progress = (s.dealIndex + 1) / s.players.size.coerceAtLeast(1).toFloat()
 
     Screen(
         title = t("deal_title"),
         subtitle = t("deal_sub", s.dealIndex + 1, s.players.size),
         bottom = {
-            BigButton(if (seen) t("memorized") else t("look_first"), enabled = seen) {
-                held = false
-                vm.dealNext()
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (s.dealIndex > 0) {
+                    GhostButton(t("back"), Modifier.weight(1f)) {
+                        held = false
+                        vm.dealBack()
+                    }
+                }
+                BigButton(
+                    if (seen) t("memorized") else t("look_first"),
+                    Modifier.weight(2f),
+                    enabled = seen,
+                ) {
+                    held = false
+                    vm.dealNext()
+                }
             }
         },
     ) {
@@ -56,18 +77,34 @@ fun DealScreen(vm: GameViewModel) {
             Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp)),
+                color = Gold,
+                trackColor = Surface2,
+            )
+            Spacer(Modifier.height(12.dp))
             Text(
-                player.name,
+                "${player.id + 1}. ${player.name}",
                 style = MaterialTheme.typography.headlineMedium,
                 color = Gold,
+                textAlign = TextAlign.Center,
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
             Box(
                 Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(22.dp))
                     .background(if (held) Surface2 else Surface1)
+                    .border(
+                        width = 1.5.dp,
+                        color = if (held) factionColor(player.role.faction).copy(alpha = 0.65f) else Gold.copy(alpha = 0.35f),
+                        shape = RoundedCornerShape(22.dp),
+                    )
                     .pointerInput(s.dealIndex) {
                         detectTapGestures(
                             onPress = {
@@ -83,7 +120,7 @@ fun DealScreen(vm: GameViewModel) {
                             CustomAccessibilityAction(showRoleLabel) {
                                 seen = true
                                 true
-                            }
+                            },
                         )
                     },
                 contentAlignment = Alignment.Center,
@@ -96,23 +133,25 @@ fun DealScreen(vm: GameViewModel) {
                     if (!revealed) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(16.dp),
+                            modifier = Modifier.padding(20.dp),
                         ) {
+                            Icon(
+                                Icons.Filled.TouchApp,
+                                contentDescription = null,
+                                tint = Gold.copy(alpha = 0.85f),
+                                modifier = Modifier.size(52.dp),
+                            )
+                            Spacer(Modifier.height(14.dp))
                             Text(t("role_hidden"), color = Gold, fontSize = 20.sp)
-                            Spacer(Modifier.height(12.dp))
+                            Spacer(Modifier.height(10.dp))
                             Text(
                                 t("hold_to_see"),
                                 color = Muted,
                                 textAlign = TextAlign.Center,
-                                fontSize = 16.sp,
+                                fontSize = 15.sp,
                             )
                             Spacer(Modifier.height(6.dp))
-                            Text(
-                                t("release_hides"),
-                                // Fix 24: removed alpha=0.6 for sufficient contrast
-                                color = Muted,
-                                fontSize = 13.sp,
-                            )
+                            Text(t("release_hides"), color = Muted, fontSize = 12.sp)
                         }
                     } else {
                         Column(

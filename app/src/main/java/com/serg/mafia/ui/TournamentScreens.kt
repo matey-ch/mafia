@@ -694,14 +694,6 @@ fun HistoryDialog(vm: GameViewModel, onDismiss: () -> Unit) {
                                     Icon(Icons.Filled.Delete, contentDescription = t("remove"), tint = ErrorRed, modifier = Modifier.size(20.dp))
                                 }
                             }
-                            if (!rec.isNonClassic && rec.bestMovePlayerName != null && rec.bestMoveSeats.isNotEmpty()) {
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    t("history_bm", rec.bestMovePlayerName, rec.bestMoveSeats.joinToString()),
-                                    color = Gold,
-                                    fontSize = 12.sp,
-                                )
-                            }
                             Spacer(Modifier.height(8.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 GhostButton(t("history_log_btn"), Modifier.weight(1f)) { openLog = rec }

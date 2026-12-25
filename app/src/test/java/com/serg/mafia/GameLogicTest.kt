@@ -923,4 +923,28 @@ class GameLogicTest {
         repeat(4) { vm.addFoul(victim.id) }
         assertEquals(0, vm.s.idleNightCount)
     }
+
+    @Test
+    fun `у некласиці можна вимкнути перевірку дона на шерифа`() {
+        val vm = GameViewModel()
+        vm.updateSetup {
+            it.copy(
+                nonClassic = true,
+                totalPlayers = 8,
+                mafiaCount = 1,
+                hasSheriff = true,
+                hasDonCheck = false,
+            )
+        }
+        vm.startDeal()
+        vm.finishDeal()
+        assertFalse(vm.s.firstNightSteps.contains(com.serg.mafia.model.FirstNightStep.DON_MARK))
+        assertFalse(vm.s.nightSteps.contains(NightStepRole.DON_CHECK))
+        assertTrue(vm.s.nightSteps.contains(NightStepRole.SHERIFF_CHECK))
+
+        // У класичному режимі перевірка дона завжди активна
+        val classic = game()
+        classic.finishDeal()
+        assertTrue(classic.s.nightSteps.contains(NightStepRole.DON_CHECK))
+    }
 }

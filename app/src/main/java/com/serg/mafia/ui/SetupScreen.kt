@@ -139,6 +139,10 @@ fun SetupScreen(vm: GameViewModel) {
                             }
                             // Дон — завжди 1
                             FixedRoleRow(t("role_don"), "1", t("nonclassic_don_fixed"), BlackTeam)
+                            // Перевірка Дона на Шерифа (можна вимкнути в некласиці)
+                            ToggleRoleRow(t("nonclassic_don_check"), t("hint_don_check"), setup.hasDonCheck, BlackTeam) { on ->
+                                vm.updateSetup { it.copy(hasDonCheck = on) }
+                            }
                             // Мафія — від 0 до половини гравців
                             ConfigCountRow(
                                 label = t("role_mafia"),

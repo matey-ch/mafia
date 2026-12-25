@@ -97,6 +97,7 @@ data class Setup(
     val totalPlayers: Int = FiimRules.PLAYER_COUNT,
     val mafiaCount: Int = 2,
     val hasSheriff: Boolean = true,
+    val hasDonCheck: Boolean = true,
     val hasDoctor: Boolean = false,
     val hasAvenger: Boolean = false,
     val hasButterflyRed: Boolean = false,

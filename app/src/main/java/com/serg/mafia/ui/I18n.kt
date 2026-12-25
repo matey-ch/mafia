@@ -429,6 +429,8 @@ private val UK = mapOf(
     "nonclassic_roles_title" to "Склад ролей (некласика)",
     "nonclassic_total_players" to "Усього гравців за столом",
     "nonclassic_don_fixed" to "завжди 1",
+    "nonclassic_don_check" to "Перевірка Дона",
+    "hint_don_check" to "Дон вночі перевіряє, чи є гравець Шерифом",
     "nonclassic_max_one" to "0 або 1",
     "nonclassic_auto_civ" to "авто (змінює розмір столу)",
     "nonclassic_no_points_note" to "У некласичному режимі бали ФІІМ не нараховуються, партії йдуть у загальну статистику.",

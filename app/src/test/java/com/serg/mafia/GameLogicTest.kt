@@ -947,4 +947,56 @@ class GameLogicTest {
         classic.finishDeal()
         assertTrue(classic.s.nightSteps.contains(NightStepRole.DON_CHECK))
     }
+
+    @Test
+    fun `перейменування гравця з пробілами оновлює історію партій і обʼєднує рейтинг`() {
+        var savedRoster: List<String> = emptyList()
+        var savedHistory: List<com.serg.mafia.model.GameRecord> = emptyList()
+        val store = object : com.serg.mafia.data.MafiaStore {
+            override fun loadRoster() = savedRoster
+            override fun saveRoster(names: List<String>) { savedRoster = names }
+            override fun loadHistory() = savedHistory
+            override fun saveHistory(records: List<com.serg.mafia.model.GameRecord>) { savedHistory = records }
+        }
+        val vm = GameViewModel(store = store)
+        vm.selectPlayerForSeat(0, "  Олег   Іванов  ")
+        assertEquals(listOf("Олег Іванов"), vm.roster)
+        assertEquals("Олег Іванов", vm.s.setup.names[0])
+
+        val record = com.serg.mafia.model.GameRecord(
+            id = "g1",
+            timestampMs = 1L,
+            winner = Faction.RED,
+            isDraw = false,
+            ppkReason = false,
+            bestMovePlayerName = "Олег Іванов",
+            bestMovePlayerRole = Role.CIVILIAN,
+            bestMoveBlackHits = 2,
+            players = listOf(
+                com.serg.mafia.model.GamePlayerRecord(
+                    seat = 1,
+                    name = "Олег Іванов",
+                    role = Role.CIVILIAN,
+                    aliveAtEnd = false,
+                    fouls = 0,
+                ),
+            ),
+            log = listOf(com.serg.mafia.model.LogEntry("log_best_move", listOf("Олег Іванов", "2, 3"))),
+        )
+        vm.updateGameRecord(record)
+
+        vm.renameRosterPlayer("Олег Іванов", "  Олег  Петренко ")
+        assertEquals(listOf("Олег Петренко"), vm.roster)
+        assertEquals(listOf("Олег Петренко"), savedRoster)
+        assertEquals("Олег Петренко", vm.s.setup.names[0])
+        assertEquals("Олег Петренко", vm.history.single().players.single().name)
+        assertEquals("Олег Петренко", vm.history.single().bestMovePlayerName)
+        assertEquals("Олег Петренко", vm.history.single().log.single().args[0])
+        assertEquals("Олег Петренко", savedHistory.single().players.single().name)
+
+        // Рейтинг зберігає одну стрічку й не губить бонус найкращого ходу (+0.5)
+        val standing = vm.standings.single()
+        assertEquals("Олег Петренко", standing.name)
+        assertEquals(0.5, standing.bestMovePoints, 0.001)
+    }
 }

@@ -97,10 +97,10 @@ class GameViewModel(
         history = mergedHistory
         store?.saveHistory(mergedHistory)
 
-        val existingLower = roster.map { it.lowercase() }.toMutableSet()
+        val existingLower = roster.map { normalizePlayerName(it).lowercase() }.toMutableSet()
         val newNames = buildList {
             (backup.roster + newGames.flatMap { g -> g.players.map { it.name } }).forEach { rawName ->
-                val name = rawName.trim()
+                val name = normalizePlayerName(rawName)
                 if (name.isNotEmpty() && !isDefaultName(name) && existingLower.add(name.lowercase())) {
                     add(name)
                 }
@@ -116,9 +116,9 @@ class GameViewModel(
 
     // ------------------------------------------------------------- список гравців та налаштування
     fun addPlayerToRoster(rawName: String) {
-        val name = rawName.trim()
+        val name = normalizePlayerName(rawName)
         if (name.isEmpty() || isDefaultName(name)) return
-        if (roster.any { it.equals(name, ignoreCase = true) }) return
+        if (roster.any { normalizePlayerName(it).equals(name, ignoreCase = true) }) return
         val updated = (roster + name).sortedWith(String.CASE_INSENSITIVE_ORDER)
         roster = updated
         store?.saveRoster(updated)
@@ -131,22 +131,66 @@ class GameViewModel(
     }
 
     fun renameRosterPlayer(oldName: String, rawNewName: String) {
-        val newName = rawNewName.trim()
-        if (newName.isEmpty() || newName == oldName) return
-        if (roster.any { it != oldName && it.equals(newName, ignoreCase = true) }) return
+        val oldNorm = normalizePlayerName(oldName)
+        val newName = normalizePlayerName(rawNewName)
+        if (oldNorm.isEmpty() || newName.isEmpty() || newName == oldName) return
+        if (roster.any { it != oldName && normalizePlayerName(it).equals(newName, ignoreCase = true) }) return
+
         val updatedRoster = roster.map { if (it == oldName) newName else it }
             .sortedWith(String.CASE_INSENSITIVE_ORDER)
         roster = updatedRoster
         store?.saveRoster(updatedRoster)
 
         // Оновити ім'я також у поточній розсадці, якщо там стоїть цей гравець
-        val updatedNames = s.setup.names.map { if (it == oldName) newName else it }
+        val updatedNames = s.setup.names.map {
+            if (normalizePlayerName(it).equals(oldNorm, ignoreCase = true)) newName else it
+        }
         s = s.copy(setup = s.setup.copy(names = updatedNames))
+
+        // Оновити ім'я у всіх попередніх партіях, щоб історія та бали не розділялися
+        val updatedHistory = history.map { record ->
+            val playersChanged = record.players.any {
+                normalizePlayerName(it.name).equals(oldNorm, ignoreCase = true)
+            }
+            val bmChanged = record.bestMovePlayerName?.let {
+                normalizePlayerName(it).equals(oldNorm, ignoreCase = true)
+            } == true
+            val logChanged = record.log.any { entry ->
+                entry.args.any { arg ->
+                    arg is String && normalizePlayerName(arg).equals(oldNorm, ignoreCase = true)
+                }
+            }
+            if (!playersChanged && !bmChanged && !logChanged) {
+                record
+            } else {
+                record.copy(
+                    players = record.players.map { p ->
+                        if (normalizePlayerName(p.name).equals(oldNorm, ignoreCase = true)) {
+                            p.copy(name = newName)
+                        } else p
+                    },
+                    bestMovePlayerName = if (bmChanged) newName else record.bestMovePlayerName,
+                    log = record.log.map { entry ->
+                        entry.copy(
+                            args = entry.args.map { arg ->
+                                if (arg is String && normalizePlayerName(arg).equals(oldNorm, ignoreCase = true)) {
+                                    newName
+                                } else arg
+                            },
+                        )
+                    },
+                )
+            }
+        }
+        if (updatedHistory != history) {
+            history = updatedHistory
+            store?.saveHistory(updatedHistory)
+        }
     }
 
-    /** Призначити гравця на місце 0..9; нове ім'я автоматично додається до списку гравців. */
+    /** Призначити гравця на місце; нове ім'я автоматично додається до списку гравців. */
     fun selectPlayerForSeat(index: Int, rawName: String) {
-        val name = rawName.trim()
+        val name = normalizePlayerName(rawName)
         val finalName = name.ifEmpty { defaultName(index + 1) }
         val names = s.setup.names.toMutableList()
         if (index in names.indices) {
@@ -263,7 +307,7 @@ class GameViewModel(
 
         val roles = effectiveSetup.deal()
         val players = List(effectiveSetup.playerCount) { i ->
-            val name = names[i].trim().ifBlank { defaultName(i + 1) }
+            val name = normalizePlayerName(names[i]).ifBlank { defaultName(i + 1) }
             Player(id = i, name = name, role = roles[i])
         }
         val initialLog = buildList {

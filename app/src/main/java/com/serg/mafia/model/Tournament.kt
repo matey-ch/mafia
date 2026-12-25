@@ -3,6 +3,9 @@ package com.serg.mafia.model
 import kotlin.math.abs
 import kotlin.math.round
 
+/** Нормалізує ім'я гравця: прибирає пробіли з країв і згортає подвійні пробіли всередині. */
+fun normalizePlayerName(raw: String): String = raw.trim().replace(Regex("\\s+"), " ")
+
 /** Запис одного гравця в протоколі завершеної партії (§8). */
 data class GamePlayerRecord(
     val seat: Int, // 1..10
@@ -53,7 +56,8 @@ data class GameRecord(
     /** Бонус за найкращий хід (§8.2.4): тільки класика і тільки червоний гравець або шериф. */
     fun bestMoveBonus(p: GamePlayerRecord): Double {
         if (isNonClassic) return 0.0
-        if (bestMovePlayerName == null || bestMovePlayerName != p.name) return 0.0
+        val bm = bestMovePlayerName ?: return 0.0
+        if (!normalizePlayerName(bm).equals(normalizePlayerName(p.name), ignoreCase = true)) return 0.0
         if (p.role.faction != Faction.RED) return 0.0
         return when (bestMoveBlackHits) {
             3 -> 0.7
@@ -158,6 +162,7 @@ data class OverallPlayerStat(
  */
 fun computeStandings(history: List<GameRecord>): List<PlayerStanding> {
     data class Acc(
+        var displayName: String,
         var games: Int = 0,
         var wins: Int = 0,
         var losses: Int = 0,
@@ -176,9 +181,10 @@ fun computeStandings(history: List<GameRecord>): List<PlayerStanding> {
     for (game in history) {
         if (game.isNonClassic) continue
         for (p in game.players) {
-            val key = p.name.trim()
-            if (key.isEmpty()) continue
-            val a = byName.getOrPut(key) { Acc() }
+            val clean = normalizePlayerName(p.name)
+            if (clean.isEmpty()) continue
+            val key = clean.lowercase()
+            val a = byName.getOrPut(key) { Acc(displayName = clean) }
             a.games += 1
             when {
                 game.isDraw -> a.draws += 1
@@ -204,7 +210,7 @@ fun computeStandings(history: List<GameRecord>): List<PlayerStanding> {
         }
     }
 
-    val list = byName.map { (name, a) ->
+    val list = byName.values.map { a ->
         // §8.7.2: Ci = i * 0.5 / B при i <= B, Ci = 0.5 при i > B; B = round(0.4 * games); при games < 4 -> 0
         val b = round(0.4 * a.games).toInt()
         val ci = if (a.games < 4 || b <= 0) {
@@ -216,7 +222,7 @@ fun computeStandings(history: List<GameRecord>): List<PlayerStanding> {
         val compTotal = ci * a.firstNightKillsAsRedOnLossOrDraw
         val total = a.basePoints + a.bestMovePoints + a.judgeBonus + compTotal - a.penaltiesTotal
         PlayerStanding(
-            name = name,
+            name = a.displayName,
             games = a.games,
             wins = a.wins,
             losses = a.losses,
@@ -252,6 +258,7 @@ fun computeStandings(history: List<GameRecord>): List<PlayerStanding> {
 /** Загальна статистика по всіх зіграних партіях (класичних і некласичних). */
 fun computeOverallStats(history: List<GameRecord>): List<OverallPlayerStat> {
     data class Acc(
+        var displayName: String,
         var games: Int = 0,
         var classic: Int = 0,
         var nonClassic: Int = 0,
@@ -264,9 +271,10 @@ fun computeOverallStats(history: List<GameRecord>): List<OverallPlayerStat> {
     val byName = LinkedHashMap<String, Acc>()
     for (game in history) {
         for (p in game.players) {
-            val key = p.name.trim()
-            if (key.isEmpty()) continue
-            val a = byName.getOrPut(key) { Acc() }
+            val clean = normalizePlayerName(p.name)
+            if (clean.isEmpty()) continue
+            val key = clean.lowercase()
+            val a = byName.getOrPut(key) { Acc(displayName = clean) }
             a.games += 1
             if (game.isNonClassic) a.nonClassic += 1 else a.classic += 1
             when {
@@ -279,9 +287,9 @@ fun computeOverallStats(history: List<GameRecord>): List<OverallPlayerStat> {
             }
         }
     }
-    return byName.map { (name, a) ->
+    return byName.values.map { a ->
         OverallPlayerStat(
-            name = name,
+            name = a.displayName,
             games = a.games,
             classicGames = a.classic,
             nonClassicGames = a.nonClassic,

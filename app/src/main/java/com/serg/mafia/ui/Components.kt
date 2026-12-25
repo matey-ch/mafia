@@ -316,19 +316,20 @@ fun PlayerRow(
     badge: String? = null,
     badgeColor: Color = Gold,
     dimmed: Boolean = false,
+    compact: Boolean = false,
     onClick: (() -> Unit)? = null,
     extra: @Composable (() -> Unit)? = null,
 ) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 3.dp)
+            .padding(vertical = if (compact) 2.dp else 3.dp)
             .then(
                 if (onClick != null) {
                     Modifier.selectable(selected = selected, role = SemanticsRole.RadioButton) { onClick() }
                 } else Modifier,
             ),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(if (compact) 10.dp else 14.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (selected) Blood.copy(alpha = 0.22f) else Surface1,
         ),
@@ -340,13 +341,13 @@ fun PlayerRow(
         Row(
             Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 48.dp)
-                .padding(horizontal = 12.dp, vertical = 9.dp),
+                .defaultMinSize(minHeight = if (compact) 36.dp else 48.dp)
+                .padding(horizontal = if (compact) 8.dp else 12.dp, vertical = if (compact) 4.dp else 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 Modifier
-                    .size(32.dp)
+                    .size(if (compact) 24.dp else 32.dp)
                     .clip(CircleShape)
                     .background(if (player.alive) Surface2 else Color(0xFF2B1D20)),
                 contentAlignment = Alignment.Center,
@@ -354,15 +355,17 @@ fun PlayerRow(
                 Text(
                     "${player.id + 1}",
                     color = if (player.alive) Gold else Muted,
+                    fontSize = if (compact) 12.sp else 14.sp,
                     fontWeight = FontWeight.Bold,
                     style = TextStyle(fontFeatureSettings = "tnum"),
                 )
             }
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(if (compact) 8.dp else 10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     player.name,
                     color = if (dimmed || !player.alive) Muted else Color(0xFFEDE7F2),
+                    fontSize = if (compact) 13.sp else 15.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -559,6 +562,7 @@ fun SpeechTimer(
     compact: Boolean = false,
     onFinished: () -> Unit = {},
 ) {
+    val music = LocalMusic.current
     var remaining by rememberSaveable(key) { mutableIntStateOf(totalSeconds) }
     var running by rememberSaveable(key) { mutableStateOf(autoStart) }
     var fired by rememberSaveable(key) { mutableStateOf(false) }
@@ -567,10 +571,18 @@ fun SpeechTimer(
         while (running && remaining > 0) {
             delay(1000)
             remaining -= 1
+            if (remaining in 1..10) {
+                music.countdownTick(remaining)
+                if (remaining == 10 && totalSeconds > 10) {
+                    music.vibrate(strong = false)
+                }
+            }
         }
         if (remaining == 0 && !fired) {
             fired = true
             running = false
+            music.countdownZero()
+            music.vibrate(strong = true)
             onFinished()
         }
     }

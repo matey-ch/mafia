@@ -25,6 +25,7 @@ enum class NightStepRole(val titleKey: String, val promptKey: String, val timerS
     MAFIA_SHOOT("step_mafia", "step_mafia_q", FiimRules.NIGHT_SHOOT_SECONDS),
     DON_CHECK("step_don", "step_don_q", FiimRules.DON_CHECK_SECONDS),
     SHERIFF_CHECK("step_sheriff", "step_sheriff_q", FiimRules.SHERIFF_CHECK_SECONDS),
+    FREE_SEATING("free_seating_title", "free_seating_q", FiimRules.FREE_SEATING_SECONDS),
 }
 
 enum class AfterLastSpeech {
@@ -50,8 +51,13 @@ data class Player(
 data class NightActions(
     val mafiaTarget: Int? = null,
     val mafiaMissed: Boolean = false,
+    val mafiaAir: Boolean = false,
     val donCheck: Int? = null,
+    val donSkipped: Boolean = false,
+    val donAir: Boolean = false,
     val sheriffCheck: Int? = null,
+    val sheriffSkipped: Boolean = false,
+    val sheriffAir: Boolean = false,
 ) : java.io.Serializable
 
 data class NightOutcome(

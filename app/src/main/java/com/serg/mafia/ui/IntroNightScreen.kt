@@ -97,11 +97,10 @@ fun IntroNightScreen(vm: GameViewModel) {
             Spacer(Modifier.height(12.dp))
 
             SpeechTimer(
-                totalSeconds = step.timerSeconds,
-                key = "first-night-${step.name}",
-                autoStart = false,
+                totalSeconds = s.setup.timers.forFirstNight(step),
+                key = "first-night-${step.name}-${s.setup.timers.forFirstNight(step)}",
+                autoStart = step == FirstNightStep.FREE_SEATING,
                 compact = true,
-                onFinished = { music.sfx(Sfx.TIMEUP) },
             )
             Spacer(Modifier.height(12.dp))
 
@@ -118,7 +117,6 @@ fun IntroNightScreen(vm: GameViewModel) {
                             player = p,
                             badge = t(p.role.titleKey),
                             badgeColor = factionColor(p.role.faction),
-                            trailing = if (p.role == Role.DON) t("chief") else null,
                         )
                     }
                 }

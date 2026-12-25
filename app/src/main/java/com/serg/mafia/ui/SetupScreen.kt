@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Leaderboard
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -52,6 +53,7 @@ fun SetupScreen(vm: GameViewModel) {
     var rosterOpen by remember { mutableStateOf(false) }
     var standingsOpen by remember { mutableStateOf(false) }
     var historyOpen by remember { mutableStateOf(false) }
+    var timersOpen by remember { mutableStateOf(false) }
     var rulesOpen by remember { mutableStateOf(false) }
     var pickingSeat by remember { mutableStateOf<Int?>(null) }
 
@@ -66,7 +68,7 @@ fun SetupScreen(vm: GameViewModel) {
             item {
                 Row(
                     Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     QuickActionTile(
                         icon = Icons.Filled.People,
@@ -86,6 +88,12 @@ fun SetupScreen(vm: GameViewModel) {
                         count = vm.history.size,
                         modifier = Modifier.weight(1f),
                     ) { historyOpen = true }
+                    QuickActionTile(
+                        icon = Icons.Filled.Timer,
+                        label = t("timers_btn"),
+                        count = 0,
+                        modifier = Modifier.weight(1f),
+                    ) { timersOpen = true }
                 }
             }
             item {
@@ -213,6 +221,145 @@ fun SetupScreen(vm: GameViewModel) {
     if (rosterOpen) RosterDialog(vm) { rosterOpen = false }
     if (standingsOpen) StandingsDialog(vm) { standingsOpen = false }
     if (historyOpen) HistoryDialog(vm) { historyOpen = false }
+    if (timersOpen) TimersDialog(vm) { timersOpen = false }
+}
+
+/** Налаштування тривалості всіх таймерів перед грою (у т.ч. окремо для 1-го дня). */
+@Composable
+private fun TimersDialog(vm: GameViewModel, onDismiss: () -> Unit) {
+    val timers = vm.s.setup.timers
+    WideDialog(
+        title = t("timers_title"),
+        onDismiss = onDismiss,
+        footer = {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GhostButton(t("timers_reset"), Modifier.weight(1f)) { vm.resetTimers() }
+                BigButton(t("ok"), Modifier.weight(1f), onClick = onDismiss)
+            }
+        },
+    ) {
+        LazyColumn(
+            Modifier.fillMaxWidth().padding(bottom = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            item {
+                TimerStepperRow(t("timer_day1"), timers.day1SpeechSeconds) {
+                    vm.updateTimers(timers.copy(day1SpeechSeconds = it))
+                }
+            }
+            item {
+                TimerStepperRow(t("timer_day"), timers.daySpeechSeconds) {
+                    vm.updateTimers(timers.copy(daySpeechSeconds = it))
+                }
+            }
+            item {
+                TimerStepperRow(t("timer_revote"), timers.revoteSpeechSeconds) {
+                    vm.updateTimers(timers.copy(revoteSpeechSeconds = it))
+                }
+            }
+            item {
+                TimerStepperRow(t("timer_last"), timers.lastSpeechSeconds) {
+                    vm.updateTimers(timers.copy(lastSpeechSeconds = it))
+                }
+            }
+            item {
+                TimerStepperRow(t("timer_reduced"), timers.reducedFoulSeconds) {
+                    vm.updateTimers(timers.copy(reducedFoulSeconds = it))
+                }
+            }
+            item {
+                TimerStepperRow(t("timer_mafia_intro"), timers.mafiaIntroSeconds) {
+                    vm.updateTimers(timers.copy(mafiaIntroSeconds = it))
+                }
+            }
+            item {
+                TimerStepperRow(t("timer_sheriff_mark"), timers.sheriffMarkSeconds, step = 5) {
+                    vm.updateTimers(timers.copy(sheriffMarkSeconds = it))
+                }
+            }
+            item {
+                TimerStepperRow(t("timer_free_seating"), timers.freeSeatingSeconds, step = 5) {
+                    vm.updateTimers(timers.copy(freeSeatingSeconds = it))
+                }
+            }
+            item {
+                TimerStepperRow(t("timer_night_shoot"), timers.nightShootSeconds) {
+                    vm.updateTimers(timers.copy(nightShootSeconds = it))
+                }
+            }
+            item {
+                TimerStepperRow(t("timer_don_check"), timers.donCheckSeconds, step = 5) {
+                    vm.updateTimers(timers.copy(donCheckSeconds = it))
+                }
+            }
+            item {
+                TimerStepperRow(t("timer_sheriff_check"), timers.sheriffCheckSeconds, step = 5) {
+                    vm.updateTimers(timers.copy(sheriffCheckSeconds = it))
+                }
+            }
+            item {
+                TimerStepperRow(t("timer_best_move"), timers.bestMoveSeconds, step = 5) {
+                    vm.updateTimers(timers.copy(bestMoveSeconds = it))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimerStepperRow(
+    label: String,
+    seconds: Int,
+    step: Int = 5,
+    minSec: Int = 5,
+    maxSec: Int = 300,
+    onChange: (Int) -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Surface2)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            color = Color(0xFFEDE7F2),
+            fontSize = 13.sp,
+            modifier = Modifier.weight(1f),
+            maxLines = 2,
+        )
+        Box(
+            Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Surface1)
+                .clickable(enabled = seconds > minSec) { onChange((seconds - step).coerceAtLeast(minSec)) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("−", color = if (seconds > minSec) Gold else Muted, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        }
+        Text(
+            t("timers_sec", seconds),
+            color = Gold,
+            fontWeight = FontWeight.Bold,
+            fontSize = 14.sp,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+            modifier = Modifier.width(52.dp).padding(horizontal = 4.dp),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        Box(
+            Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Surface1)
+                .clickable(enabled = seconds < maxSec) { onChange((seconds + step).coerceAtMost(maxSec)) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("+", color = if (seconds < maxSec) Gold else Muted, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        }
+    }
 }
 
 @Composable

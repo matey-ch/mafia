@@ -577,4 +577,60 @@ class GameLogicTest {
         assertFalse(vm.s.player(loudRed.id).alive)
         assertEquals("death_dq", vm.s.player(loudRed.id).deathReasonKey)
     }
+
+    @Test
+    fun `ніч 2+ має вільну посадку і фіксує дії у повітря та проспав`() {
+        val vm = game()
+        assertEquals(NightStepRole.FREE_SEATING, vm.s.nightSteps.last())
+        assertEquals(4, vm.s.nightSteps.size)
+
+        vm.finishDeal(); vm.finishFirstNight()
+        val civ = vm.s.alivePlayers.filter { it.role == Role.CIVILIAN }
+        val nominator = vm.s.alivePlayers.first { it.id != civ[0].id }
+        val nominator2 = vm.s.alivePlayers.first { it.id != civ[1].id && it.id != nominator.id }
+        vm.nominate(nominator.id, civ[0].id)
+        vm.nominate(nominator2.id, civ[1].id)
+        vm.finishDaySpeeches()
+        vm.setVote(civ[0].id, 6); vm.setVote(civ[1].id, 4); vm.submitVote()
+        vm.finishLastSpeech()
+
+        assertEquals(Phase.NIGHT, vm.s.phase)
+        vm.setMafiaAir(true)
+        assertTrue(vm.s.night.mafiaAir)
+        assertNull(vm.s.night.mafiaTarget)
+        assertFalse(vm.s.night.mafiaMissed)
+
+        vm.setDonSpecial(skipped = true)
+        vm.setSheriffSpecial(air = true)
+        repeat(vm.s.nightSteps.size) { vm.nightNext() }
+
+        assertEquals(Phase.MORNING, vm.s.phase)
+        assertNull(vm.s.lastNight.killedId)
+        assertTrue(vm.s.log.any { it.key == "log_mafia_air" })
+        assertTrue(vm.s.log.any { it.key == "log_don_skipped" })
+        assertTrue(vm.s.log.any { it.key == "log_sheriff_air" })
+    }
+
+    @Test
+    fun `таймери окремо зберігають день 1 та інші дні через MafiaStore`() {
+        val memStore = object : com.serg.mafia.data.MafiaStore {
+            var r: List<String> = emptyList()
+            var h: List<com.serg.mafia.model.GameRecord> = emptyList()
+            var t: com.serg.mafia.model.TimerConfig = com.serg.mafia.model.TimerConfig()
+            override fun loadRoster(): List<String> = r
+            override fun saveRoster(names: List<String>) { r = names }
+            override fun loadHistory(): List<com.serg.mafia.model.GameRecord> = h
+            override fun saveHistory(records: List<com.serg.mafia.model.GameRecord>) { h = records }
+            override fun loadTimers(): com.serg.mafia.model.TimerConfig = t
+            override fun saveTimers(config: com.serg.mafia.model.TimerConfig) { t = config }
+        }
+        val vm = GameViewModel(store = memStore)
+        vm.updateTimers(vm.s.setup.timers.copy(day1SpeechSeconds = 45, daySpeechSeconds = 60, freeSeatingSeconds = 20))
+        assertEquals(45, memStore.t.day1SpeechSeconds)
+        assertEquals(60, memStore.t.daySpeechSeconds)
+        assertEquals(20, memStore.t.freeSeatingSeconds)
+        vm.resetTimers()
+        assertEquals(60, memStore.t.day1SpeechSeconds)
+        assertEquals(30, memStore.t.freeSeatingSeconds)
+    }
 }

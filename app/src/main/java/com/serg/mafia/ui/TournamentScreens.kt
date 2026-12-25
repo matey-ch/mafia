@@ -369,24 +369,83 @@ private fun StatLine(label: String, value: String, valueColor: Color = Color(0xF
     }
 }
 
-/** Історія завершених партій із переглядом ролей, повного логу та редагуванням протоколу. */
+/** Історія завершених партій із переглядом ролей, журналу, протоколу та експортом/імпортом у файл. */
 @Composable
 fun HistoryDialog(vm: GameViewModel, onDismiss: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var openLog by remember { mutableStateOf<GameRecord?>(null) }
     var openProtocol by remember { mutableStateOf<GameRecord?>(null) }
     var deleteConfirm by remember { mutableStateOf<GameRecord?>(null) }
+    var statusMsg by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    val exportOkMsg = t("export_ok")
+    val exportErrMsg = t("export_err")
+    val importErrMsg = t("import_err")
+    val lang = LocalLang.current
+
+    val exportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val ok = runCatching {
+            val json = vm.exportBackupJson()
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(json.toByteArray(Charsets.UTF_8))
+            } ?: error("no stream")
+        }.isSuccess
+        statusMsg = if (ok) exportOkMsg to true else exportErrMsg to false
+    }
+
+    val importLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val res = runCatching {
+            val raw = context.contentResolver.openInputStream(uri)?.use { inp ->
+                inp.bufferedReader(Charsets.UTF_8).readText()
+            } ?: error("no stream")
+            vm.importBackupJson(raw).getOrThrow()
+        }
+        statusMsg = res.fold(
+            onSuccess = { (games, players) -> tr(lang, "import_ok", games, players) to true },
+            onFailure = { importErrMsg to false },
+        )
+    }
 
     WideDialog(
         title = t("history_title"),
         onDismiss = onDismiss,
         footer = {
-            BigButton(t("close"), color = Surface2, onClick = onDismiss)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GhostButton(t("export_btn"), Modifier.weight(1f)) {
+                        val stamp = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+                        exportLauncher.launch("mafia-history-$stamp.json")
+                    }
+                    GhostButton(t("import_btn"), Modifier.weight(1f)) {
+                        importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                    }
+                }
+                BigButton(t("close"), color = Surface2, onClick = onDismiss)
+            }
         },
     ) {
+        statusMsg?.let { (msg, ok) ->
+            Text(
+                msg,
+                color = if (ok) ManiacTeam else ErrorRed,
+                fontSize = 12.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background((if (ok) ManiacTeam else ErrorRed).copy(alpha = 0.14f))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        }
         if (vm.history.isEmpty()) {
             Text(t("history_empty"), color = Muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp))
         } else {
-            LazyColumn(Modifier.heightIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(vm.history, key = { it.id }) { rec ->
                     val title = when {
                         rec.isDraw -> t("win_draw")

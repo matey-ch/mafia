@@ -47,12 +47,11 @@ import com.serg.mafia.model.GameViewModel
 @Composable
 fun SpeechScreen(vm: GameViewModel) {
     val s = vm.s
-    val music = LocalMusic.current
     val speaker = s.speakerId?.let { s.playerOrNull(it) } ?: return
-    val seconds = if (s.currentSpeakerReduced) {
-        FiimRules.REDUCED_FOUL_SPEECH_SECONDS
-    } else {
-        FiimRules.DAY_SPEECH_SECONDS
+    val seconds = when {
+        s.currentSpeakerReduced -> s.setup.timers.reducedFoulSeconds
+        s.dayNumber == 1 -> s.setup.timers.day1SpeechSeconds
+        else -> s.setup.timers.daySpeechSeconds
     }
     var nominateOpen by remember { mutableStateOf(false) }
     var nomTableOpen by remember { mutableStateOf(false) }
@@ -182,8 +181,7 @@ fun SpeechScreen(vm: GameViewModel) {
             } else {
                 SpeechTimer(
                     totalSeconds = seconds,
-                    key = "${s.phase}-${s.dayNumber}-${speaker.id}-${s.currentSpeakerReduced}",
-                    onFinished = { music.sfx(Sfx.TIMEUP) },
+                    key = "${s.phase}-${s.dayNumber}-${speaker.id}-${s.currentSpeakerReduced}-$seconds",
                 )
             }
 
@@ -293,19 +291,17 @@ fun RevoteSpeechScreen(vm: GameViewModel) {
             }
             Spacer(Modifier.height(20.dp))
             SpeechTimer(
-                totalSeconds = FiimRules.REVOTE_SPEECH_SECONDS,
-                key = "revote-${s.dayNumber}-${s.previousTieSet.size}-${speaker.id}",
-                onFinished = { music.sfx(Sfx.TIMEUP) },
+                totalSeconds = s.setup.timers.revoteSpeechSeconds,
+                key = "revote-${s.dayNumber}-${s.previousTieSet.size}-${speaker.id}-${s.setup.timers.revoteSpeechSeconds}",
             )
         }
     }
 }
 
-/** Останнє слово (§4.4.13, §4.5.4, §7.9): рівно 60 с, роль НЕ розкривається. */
+/** Останнє слово (§4.4.13, §4.5.4, §7.9): роль НЕ розкривається. */
 @Composable
 fun LastSpeechScreen(vm: GameViewModel) {
     val s = vm.s
-    val music = LocalMusic.current
     val speakerId = s.lastSpeechQueue.getOrNull(s.lastSpeechIndex) ?: s.speakerId ?: return
     val player = s.playerOrNull(speakerId) ?: return
     val sub = if (s.lastSpeechQueue.size > 1) {
@@ -368,9 +364,8 @@ fun LastSpeechScreen(vm: GameViewModel) {
             }
             Spacer(Modifier.height(20.dp))
             SpeechTimer(
-                totalSeconds = FiimRules.LAST_SPEECH_SECONDS,
-                key = "last-${s.dayNumber}-${s.nightNumber}-${player.id}",
-                onFinished = { music.sfx(Sfx.TIMEUP) },
+                totalSeconds = s.setup.timers.lastSpeechSeconds,
+                key = "last-${s.dayNumber}-${s.nightNumber}-${player.id}-${s.setup.timers.lastSpeechSeconds}",
             )
         }
     }
@@ -510,7 +505,7 @@ fun FoulDialog(vm: GameViewModel, onDismiss: () -> Unit) {
     var dqConfirmId by remember { mutableStateOf<Int?>(null) }
     var ppkConfirm by remember { mutableStateOf<Faction?>(null) }
 
-    val shown = s.players.filter { it.alive || it.deathReasonKey == "death_fouls" }
+    val shown = s.players
 
     WideDialog(
         title = t("fouls_title"),
@@ -524,31 +519,35 @@ fun FoulDialog(vm: GameViewModel, onDismiss: () -> Unit) {
                     GhostButton(t("ppk_red"), Modifier.weight(1f)) { ppkConfirm = Faction.RED }
                     GhostButton(t("ppk_black"), Modifier.weight(1f)) { ppkConfirm = Faction.BLACK }
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 BigButton(t("ok"), color = Surface2, onClick = onDismiss)
             }
         },
     ) {
-        LazyColumn(Modifier.heightIn(max = 390.dp)) {
+        LazyColumn(Modifier.heightIn(max = 460.dp)) {
             items(shown, key = { it.id }) { p ->
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 3.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Surface2)
-                        .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                        .padding(vertical = 2.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (p.alive) Surface2 else Surface2.copy(alpha = 0.45f))
+                        .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(
                             "${p.id + 1}. ${p.name}",
-                            color = if (p.alive) Color(0xFFEDE7F2) else Muted,
+                            color = if (p.alive) Color(0xFFEDE7F2) else Muted.copy(alpha = 0.65f),
                             fontWeight = FontWeight.Medium,
+                            fontSize = 13.sp,
                             maxLines = 1,
                         )
                         val note = when {
-                            !p.alive -> t("foul_out")
+                            !p.alive -> buildList {
+                                add(t(p.deathReasonKey ?: "out_mark"))
+                                if (p.fouls > 0) add(t("fouls_mark", p.fouls))
+                            }.joinToString(" · ")
                             p.speechSkipPending -> t("foul_skip")
                             p.fouls > 0 -> t("fouls_mark", p.fouls)
                             else -> null
@@ -556,12 +555,24 @@ fun FoulDialog(vm: GameViewModel, onDismiss: () -> Unit) {
                         if (note != null) {
                             Text(
                                 note,
-                                color = if (p.fouls >= 3 || !p.alive) ErrorRed else Gold,
-                                fontSize = 11.sp,
+                                color = when {
+                                    !p.alive -> Muted.copy(alpha = 0.7f)
+                                    p.fouls >= 3 -> ErrorRed
+                                    else -> Gold
+                                },
+                                fontSize = 10.sp,
+                                maxLines = 1,
                             )
                         }
                     }
-                    if (p.fouls > 0) {
+                    if (p.fouls > 0 && p.alive) {
+                        IconButton(
+                            onClick = { vm.removeFoul(p.id) },
+                            modifier = Modifier.padding(0.dp),
+                        ) {
+                            Icon(Icons.Filled.Remove, contentDescription = t("foul_minus"), tint = Moon)
+                        }
+                    } else if (p.fouls > 0 && !p.alive && p.deathReasonKey == "death_fouls") {
                         IconButton(onClick = { vm.removeFoul(p.id) }) {
                             Icon(Icons.Filled.Remove, contentDescription = t("foul_minus"), tint = Moon)
                         }
@@ -576,7 +587,7 @@ fun FoulDialog(vm: GameViewModel, onDismiss: () -> Unit) {
                                 }
                             },
                         ) {
-                            Text("+1", color = Gold, fontWeight = FontWeight.Bold)
+                            Text("+1", color = Gold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
                         IconButton(onClick = { dqConfirmId = p.id }) {
                             Icon(Icons.Filled.PersonOff, contentDescription = t("dq_player"), tint = ErrorRed)

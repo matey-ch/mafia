@@ -76,13 +76,14 @@ fun CheatSheetDialog(vm: GameViewModel, onDismiss: () -> Unit) {
                 }
             }
         } else {
-            LazyColumn(Modifier.heightIn(max = 480.dp)) {
+            LazyColumn(Modifier.heightIn(max = 540.dp)) {
                 items(s.players, key = { it.id }) { p ->
                     PlayerRow(
                         player = p,
                         badge = t(p.role.titleKey),
                         badgeColor = factionColor(p.role.faction),
                         dimmed = !p.alive,
+                        compact = true,
                     )
                 }
             }

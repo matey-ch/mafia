@@ -3,8 +3,14 @@ package com.serg.mafia.audio
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
@@ -14,6 +20,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.serg.mafia.R
 import com.serg.mafia.crash.CrashReporter
+import kotlin.math.PI
+import kotlin.math.exp
+import kotlin.math.sin
 
 /** Фоновая дорожка под фазу партии. */
 enum class Track(val titleKey: String, val resId: Int, val prefKey: String) {
@@ -309,6 +318,86 @@ class MusicController(context: Context) {
             setOnCompletionListener { it.release(); if (sfxPlayer === it) sfxPlayer = null }
             start()
         }
+    }
+
+    /** Короткий пік на тоні, що понижується (10..1 с), накладається поверх фонової музики. */
+    fun countdownTick(secondsLeft: Int) {
+        val clamped = secondsLeft.coerceIn(1, 10)
+        // Від ~880 Гц на 10 с до ~440 Гц на 1 с
+        val freq = 440.0 + (clamped - 1) * 48.0
+        playTone(freqHz = freq, durationMs = 85, gain = if (clamped == 10) 0.42 else 0.30)
+    }
+
+    /** Гучніший фінальний сигнал на 0 секунд, накладається поверх музики. */
+    fun countdownZero() {
+        playTone(freqHz = 360.0, durationMs = 380, gain = 0.85, harmonic = true)
+    }
+
+    /** Вібрація на 10 с (коротка) і на 0 с (довша). */
+    fun vibrate(strong: Boolean) {
+        runCatching {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                app.getSystemService(VibratorManager::class.java)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                app.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            } ?: return
+            if (!vibrator.hasVibrator()) return
+            val durationMs = if (strong) 260L else 95L
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val amp = if (strong) 255 else 150
+                vibrator.vibrate(VibrationEffect.createOneShot(durationMs, amp))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(durationMs)
+            }
+        }
+    }
+
+    private fun playTone(freqHz: Double, durationMs: Int, gain: Double, harmonic: Boolean = false) {
+        Thread {
+            runCatching {
+                val sampleRate = 22050
+                val count = (sampleRate * durationMs) / 1000
+                val pcm = ShortArray(count)
+                for (i in 0 until count) {
+                    val t = i.toDouble() / sampleRate
+                    val attack = (i / (sampleRate * 0.008)).coerceIn(0.0, 1.0)
+                    val decay = exp(-t * (if (harmonic) 5.0 else 18.0))
+                    val raw = if (harmonic) {
+                        0.65 * sin(2.0 * PI * freqHz * t) + 0.35 * sin(2.0 * PI * freqHz * 1.5 * t)
+                    } else {
+                        sin(2.0 * PI * freqHz * t)
+                    }
+                    pcm[i] = (raw * attack * decay * gain * Short.MAX_VALUE)
+                        .toInt()
+                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                        .toShort()
+                }
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_GAME)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build(),
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setSampleRate(sampleRate)
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build(),
+                    )
+                    .setBufferSizeInBytes(pcm.size * 2)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+                track.write(pcm, 0, pcm.size)
+                track.play()
+                Thread.sleep(durationMs.toLong() + 60L)
+                track.stop()
+                track.release()
+            }.onFailure { CrashReporter.recordException(it) }
+        }.start()
     }
 
     private fun release() {

@@ -6,8 +6,15 @@ import com.serg.mafia.model.GamePlayerRecord
 import com.serg.mafia.model.GameRecord
 import com.serg.mafia.model.LogEntry
 import com.serg.mafia.model.Role
+import com.serg.mafia.model.TimerConfig
 import org.json.JSONArray
 import org.json.JSONObject
+
+/** Дані експорту/імпорту: список гравців та історія партій з протоколами. */
+data class MafiaBackup(
+    val roster: List<String>,
+    val history: List<GameRecord>,
+)
 
 /** Інтерфейс сховища (для зручного тестування без Android Context). */
 interface MafiaStore {
@@ -15,9 +22,11 @@ interface MafiaStore {
     fun saveRoster(names: List<String>)
     fun loadHistory(): List<GameRecord>
     fun saveHistory(records: List<GameRecord>)
+    fun loadTimers(): TimerConfig = TimerConfig()
+    fun saveTimers(config: TimerConfig) {}
 }
 
-/** Локальне сховище списку гравців та історії партій у SharedPreferences (JSON). */
+/** Локальне сховище списку гравців, історії партій та налаштувань таймерів у SharedPreferences (JSON). */
 class PrefsMafiaStore(context: Context) : MafiaStore {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
@@ -39,10 +48,80 @@ class PrefsMafiaStore(context: Context) : MafiaStore {
         prefs.edit().putString(KEY_HISTORY, encodeHistory(records)).apply()
     }
 
+    override fun loadTimers(): TimerConfig {
+        val raw = prefs.getString(KEY_TIMERS, null) ?: return TimerConfig()
+        return runCatching { decodeTimers(raw) }.getOrDefault(TimerConfig())
+    }
+
+    override fun saveTimers(config: TimerConfig) {
+        prefs.edit().putString(KEY_TIMERS, encodeTimers(config)).apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "mafia_tournament_store"
         private const val KEY_ROSTER = "roster_json"
         private const val KEY_HISTORY = "history_json"
+        private const val KEY_TIMERS = "timers_json"
+
+        fun encodeTimers(c: TimerConfig): String = JSONObject().apply {
+            put("day1SpeechSeconds", c.day1SpeechSeconds)
+            put("daySpeechSeconds", c.daySpeechSeconds)
+            put("revoteSpeechSeconds", c.revoteSpeechSeconds)
+            put("lastSpeechSeconds", c.lastSpeechSeconds)
+            put("reducedFoulSeconds", c.reducedFoulSeconds)
+            put("mafiaIntroSeconds", c.mafiaIntroSeconds)
+            put("sheriffMarkSeconds", c.sheriffMarkSeconds)
+            put("freeSeatingSeconds", c.freeSeatingSeconds)
+            put("nightShootSeconds", c.nightShootSeconds)
+            put("donCheckSeconds", c.donCheckSeconds)
+            put("sheriffCheckSeconds", c.sheriffCheckSeconds)
+            put("bestMoveSeconds", c.bestMoveSeconds)
+        }.toString()
+
+        fun decodeTimers(raw: String): TimerConfig {
+            val o = JSONObject(raw)
+            val d = TimerConfig()
+            return TimerConfig(
+                day1SpeechSeconds = o.optInt("day1SpeechSeconds", d.day1SpeechSeconds).coerceIn(5, 600),
+                daySpeechSeconds = o.optInt("daySpeechSeconds", d.daySpeechSeconds).coerceIn(5, 600),
+                revoteSpeechSeconds = o.optInt("revoteSpeechSeconds", d.revoteSpeechSeconds).coerceIn(5, 600),
+                lastSpeechSeconds = o.optInt("lastSpeechSeconds", d.lastSpeechSeconds).coerceIn(5, 600),
+                reducedFoulSeconds = o.optInt("reducedFoulSeconds", d.reducedFoulSeconds).coerceIn(5, 600),
+                mafiaIntroSeconds = o.optInt("mafiaIntroSeconds", d.mafiaIntroSeconds).coerceIn(5, 600),
+                sheriffMarkSeconds = o.optInt("sheriffMarkSeconds", d.sheriffMarkSeconds).coerceIn(5, 600),
+                freeSeatingSeconds = o.optInt("freeSeatingSeconds", d.freeSeatingSeconds).coerceIn(5, 600),
+                nightShootSeconds = o.optInt("nightShootSeconds", d.nightShootSeconds).coerceIn(5, 600),
+                donCheckSeconds = o.optInt("donCheckSeconds", d.donCheckSeconds).coerceIn(5, 600),
+                sheriffCheckSeconds = o.optInt("sheriffCheckSeconds", d.sheriffCheckSeconds).coerceIn(5, 600),
+                bestMoveSeconds = o.optInt("bestMoveSeconds", d.bestMoveSeconds).coerceIn(5, 600),
+            )
+        }
+
+        fun encodeBackup(roster: List<String>, history: List<GameRecord>): String {
+            val root = JSONObject()
+            root.put("version", 1)
+            root.put("exportedAtMs", System.currentTimeMillis())
+            root.put("roster", JSONArray(roster))
+            val arr = JSONArray()
+            history.forEach { arr.put(recordToJson(it)) }
+            root.put("history", arr)
+            return root.toString(2)
+        }
+
+        fun decodeBackup(raw: String): MafiaBackup {
+            val trimmed = raw.trim()
+            if (trimmed.startsWith("[")) {
+                return MafiaBackup(roster = emptyList(), history = decodeHistory(trimmed))
+            }
+            val root = JSONObject(trimmed)
+            val rosterArr = root.optJSONArray("roster") ?: JSONArray()
+            val roster = List(rosterArr.length()) { rosterArr.optString(it) }.filter { it.isNotBlank() }
+            val historyArr = root.optJSONArray("history") ?: JSONArray()
+            val history = (0 until historyArr.length()).mapNotNull { i ->
+                historyArr.optJSONObject(i)?.let { jsonToRecord(it) }
+            }
+            return MafiaBackup(roster = roster, history = history)
+        }
 
         fun encodeRoster(names: List<String>): String = JSONArray(names).toString()
 

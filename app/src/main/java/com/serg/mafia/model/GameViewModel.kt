@@ -52,6 +52,8 @@ class GameViewModel(
         store = newStore
         roster = newStore.loadRoster()
         history = newStore.loadHistory()
+        val loadedTimers = newStore.loadTimers()
+        s = s.copy(setup = s.setup.copy(timers = loadedTimers))
     }
 
     var defaultNamePattern: String = "Player %d"
@@ -68,6 +70,46 @@ class GameViewModel(
 
     private fun isDefaultName(name: String): Boolean =
         Regex("^(Гравець|Игрок|Player)\\s+\\d+$").matches(name.trim())
+
+    // ------------------------------------------------------------- таймери
+    fun updateTimers(config: TimerConfig) {
+        s = s.copy(setup = s.setup.copy(timers = config))
+        store?.saveTimers(config)
+    }
+
+    fun resetTimers() {
+        updateTimers(TimerConfig())
+    }
+
+    // ------------------------------------------------------------- експорт / імпорт історії
+    fun exportBackupJson(): String =
+        com.serg.mafia.data.PrefsMafiaStore.encodeBackup(roster, history)
+
+    /** Повертає Pair(додано партій, додано гравців у список). */
+    fun importBackupJson(raw: String): Result<Pair<Int, Int>> = runCatching {
+        val backup = com.serg.mafia.data.PrefsMafiaStore.decodeBackup(raw)
+        val existingIds = history.map { it.id }.toSet()
+        val newGames = backup.history.filter { it.id !in existingIds }
+        val mergedHistory = (history + newGames).sortedByDescending { it.timestampMs }
+        history = mergedHistory
+        store?.saveHistory(mergedHistory)
+
+        val existingLower = roster.map { it.lowercase() }.toMutableSet()
+        val newNames = buildList {
+            (backup.roster + newGames.flatMap { g -> g.players.map { it.name } }).forEach { rawName ->
+                val name = rawName.trim()
+                if (name.isNotEmpty() && !isDefaultName(name) && existingLower.add(name.lowercase())) {
+                    add(name)
+                }
+            }
+        }
+        if (newNames.isNotEmpty()) {
+            val mergedRoster = (roster + newNames).sortedWith(String.CASE_INSENSITIVE_ORDER)
+            roster = mergedRoster
+            store?.saveRoster(mergedRoster)
+        }
+        newGames.size to newNames.size
+    }
 
     // ------------------------------------------------------------- список гравців та налаштування
     fun addPlayerToRoster(rawName: String) {
@@ -728,9 +770,19 @@ class GameViewModel(
                 NightStepRole.MAFIA_SHOOT -> n.copy(
                     mafiaTarget = targetId,
                     mafiaMissed = if (targetId != null) false else n.mafiaMissed,
+                    mafiaAir = if (targetId != null) false else n.mafiaAir,
                 )
-                NightStepRole.DON_CHECK -> n.copy(donCheck = targetId)
-                NightStepRole.SHERIFF_CHECK -> n.copy(sheriffCheck = targetId)
+                NightStepRole.DON_CHECK -> n.copy(
+                    donCheck = targetId,
+                    donSkipped = if (targetId != null) false else n.donSkipped,
+                    donAir = if (targetId != null) false else n.donAir,
+                )
+                NightStepRole.SHERIFF_CHECK -> n.copy(
+                    sheriffCheck = targetId,
+                    sheriffSkipped = if (targetId != null) false else n.sheriffSkipped,
+                    sheriffAir = if (targetId != null) false else n.sheriffAir,
+                )
+                NightStepRole.FREE_SEATING -> n
             },
         )
     }
@@ -739,7 +791,40 @@ class GameViewModel(
         s = s.copy(
             night = s.night.copy(
                 mafiaMissed = miss,
+                mafiaAir = if (miss) false else s.night.mafiaAir,
                 mafiaTarget = if (miss) null else s.night.mafiaTarget,
+            ),
+        )
+    }
+
+    fun setMafiaAir(air: Boolean) {
+        s = s.copy(
+            night = s.night.copy(
+                mafiaAir = air,
+                mafiaMissed = if (air) false else s.night.mafiaMissed,
+                mafiaTarget = if (air) null else s.night.mafiaTarget,
+            ),
+        )
+    }
+
+    fun setDonSpecial(skipped: Boolean = false, air: Boolean = false) {
+        val clearTarget = skipped || air
+        s = s.copy(
+            night = s.night.copy(
+                donSkipped = skipped,
+                donAir = air,
+                donCheck = if (clearTarget) null else s.night.donCheck,
+            ),
+        )
+    }
+
+    fun setSheriffSpecial(skipped: Boolean = false, air: Boolean = false) {
+        val clearTarget = skipped || air
+        s = s.copy(
+            night = s.night.copy(
+                sheriffSkipped = skipped,
+                sheriffAir = air,
+                sheriffCheck = if (clearTarget) null else s.night.sheriffCheck,
             ),
         )
     }
@@ -795,16 +880,16 @@ class GameViewModel(
 
     private fun resolveNight(): GameState {
         val n = s.night
-        val killedId = if (!n.mafiaMissed && s.aliveBlack.isNotEmpty()) n.mafiaTarget else null
+        val killedId = if (!n.mafiaMissed && !n.mafiaAir && s.aliveBlack.isNotEmpty()) n.mafiaTarget else null
 
         val sheriffAlive = s.aliveHolders(Role.SHERIFF).firstOrNull()
-        val sheriffResult = if (sheriffAlive != null && n.sheriffCheck != null) {
+        val sheriffResult = if (sheriffAlive != null && !n.sheriffSkipped && !n.sheriffAir && n.sheriffCheck != null) {
             val target = s.player(n.sheriffCheck)
             target.id to target.role.checksAs
         } else null
 
         val donAlive = s.aliveHolders(Role.DON).firstOrNull()
-        val donCheckTarget = if (donAlive != null) s.playerOrNull(n.donCheck) else null
+        val donCheckTarget = if (donAlive != null && !n.donSkipped && !n.donAir) s.playerOrNull(n.donCheck) else null
         val donFound = donCheckTarget != null && donCheckTarget.role == Role.SHERIFF
 
         val players = if (killedId != null) {
@@ -822,27 +907,37 @@ class GameViewModel(
         }
 
         val logLines = buildList {
-            if (killedId == null) {
-                add(LogEntry("log_no_victims", listOf(s.nightNumber)))
-            } else {
-                add(LogEntry("log_killed", listOf(s.nightNumber, s.player(killedId).name)))
+            when {
+                n.mafiaAir -> add(LogEntry("log_mafia_air", listOf(s.nightNumber)))
+                killedId == null -> add(LogEntry("log_no_victims", listOf(s.nightNumber)))
+                else -> add(LogEntry("log_killed", listOf(s.nightNumber, s.player(killedId).name)))
             }
-            if (donCheckTarget != null) {
-                add(
-                    LogEntry(
-                        if (donFound) "log_don_found" else "log_don_miss",
-                        listOf(donCheckTarget.id + 1, donCheckTarget.name),
-                    ),
-                )
+            if (donAlive != null) {
+                when {
+                    n.donSkipped -> add(LogEntry("log_don_skipped"))
+                    n.donAir -> add(LogEntry("log_don_air"))
+                    donCheckTarget != null -> add(
+                        LogEntry(
+                            if (donFound) "log_don_found" else "log_don_miss",
+                            listOf(donCheckTarget.id + 1, donCheckTarget.name),
+                        ),
+                    )
+                }
             }
-            if (sheriffResult != null) {
-                val target = s.player(sheriffResult.first)
-                add(
-                    LogEntry(
-                        "log_sheriff_check",
-                        listOf(target.id + 1, target.name, if (sheriffResult.second.isRed) "червоний" else "чорний"),
-                    ),
-                )
+            if (sheriffAlive != null) {
+                when {
+                    n.sheriffSkipped -> add(LogEntry("log_sheriff_skipped"))
+                    n.sheriffAir -> add(LogEntry("log_sheriff_air"))
+                    sheriffResult != null -> {
+                        val target = s.player(sheriffResult.first)
+                        add(
+                            LogEntry(
+                                "log_sheriff_check",
+                                listOf(target.id + 1, target.name, if (sheriffResult.second.isRed) "червоний" else "чорний"),
+                            ),
+                        )
+                    }
+                }
             }
         }
 

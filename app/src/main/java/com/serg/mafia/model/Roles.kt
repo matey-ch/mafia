@@ -44,10 +44,40 @@ object FiimRules {
     const val BEST_MOVE_MAX_PICKS = 3
 }
 
+/** Налаштування тривалості таймерів (дефолти відповідають правилам ФІІМ). */
+data class TimerConfig(
+    val day1SpeechSeconds: Int = FiimRules.DAY_SPEECH_SECONDS,
+    val daySpeechSeconds: Int = FiimRules.DAY_SPEECH_SECONDS,
+    val revoteSpeechSeconds: Int = FiimRules.REVOTE_SPEECH_SECONDS,
+    val lastSpeechSeconds: Int = FiimRules.LAST_SPEECH_SECONDS,
+    val reducedFoulSeconds: Int = FiimRules.REDUCED_FOUL_SPEECH_SECONDS,
+    val mafiaIntroSeconds: Int = FiimRules.MAFIA_INTRO_SECONDS,
+    val sheriffMarkSeconds: Int = FiimRules.SHERIFF_INTRO_SECONDS,
+    val freeSeatingSeconds: Int = FiimRules.FREE_SEATING_SECONDS,
+    val nightShootSeconds: Int = FiimRules.NIGHT_SHOOT_SECONDS,
+    val donCheckSeconds: Int = FiimRules.DON_CHECK_SECONDS,
+    val sheriffCheckSeconds: Int = FiimRules.SHERIFF_CHECK_SECONDS,
+    val bestMoveSeconds: Int = FiimRules.BEST_MOVE_SECONDS,
+) : java.io.Serializable {
+    fun forFirstNight(step: FirstNightStep): Int = when (step) {
+        FirstNightStep.MAFIA_INTRO -> mafiaIntroSeconds
+        FirstNightStep.SHERIFF_MARK -> sheriffMarkSeconds
+        FirstNightStep.FREE_SEATING -> freeSeatingSeconds
+    }
+
+    fun forNight(step: NightStepRole): Int = when (step) {
+        NightStepRole.MAFIA_SHOOT -> nightShootSeconds
+        NightStepRole.DON_CHECK -> donCheckSeconds
+        NightStepRole.SHERIFF_CHECK -> sheriffCheckSeconds
+        NightStepRole.FREE_SEATING -> freeSeatingSeconds
+    }
+}
+
 /** Склад столу за ФІІМ: фіксовано 10 гравців (6 мирних, 1 шериф, 2 мафії, 1 дон). */
 data class Setup(
     val names: List<String> = defaultNames(FiimRules.PLAYER_COUNT),
     val lang: String = defaultLang(),
+    val timers: TimerConfig = TimerConfig(),
 ) : java.io.Serializable {
     val playerCount: Int get() = FiimRules.PLAYER_COUNT
 

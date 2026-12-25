@@ -456,9 +456,9 @@ class MusicController(context: Context) {
 
     private fun buildCountdownPcm(sec: Int): ShortArray = when (sec) {
         HALFWAY_CACHE_KEY -> {
-            val buf = DoubleArray((SAMPLE_RATE * 0.22).toInt())
-            addPianoScaleTone(buf, freqHz = 246.94, durSec = 0.20) // B3 — м'який низький біп
-            toLoudPcm(buf, targetPeak = 0.58, drive = 1.05)
+            val buf = DoubleArray((SAMPLE_RATE * 0.30).toInt())
+            addPianoScaleTone(buf, freqHz = 246.94, durSec = 0.28) // B3 — помітний низький біп
+            toLoudPcm(buf, targetPeak = 0.94, drive = 1.40)
         }
         0 -> {
             val buf = DoubleArray((SAMPLE_RATE * 1.78).toInt())

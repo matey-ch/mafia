@@ -1,6 +1,7 @@
 package com.serg.mafia.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,9 +20,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Remove
@@ -46,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role as SemanticsRole
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -75,7 +80,7 @@ private fun formatDate(ms: Long): String {
     return SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(ms))
 }
 
-/** Вибір гравця на конкретне місце 1..10: зі списку або ввід нового вручну. */
+/** Вибір гравця на конкретне місце: пошук із живим випадаючим списком або ввід нового вручну. */
 @Composable
 fun PickSeatPlayerDialog(
     seatIndex: Int,
@@ -86,6 +91,24 @@ fun PickSeatPlayerDialog(
     onPick: (String) -> Unit,
 ) {
     var typed by remember(seatIndex) { mutableStateOf("") }
+    val query = typed.trim()
+    val filteredRoster = remember(roster, query, takenNames, currentName) {
+        if (query.isEmpty()) {
+            roster
+        } else {
+            val q = query.lowercase()
+            roster
+                .filter { it.lowercase().contains(q) }
+                .sortedWith(
+                    compareBy<String>(
+                        { !(it.lowercase().startsWith(q)) },
+                        { it in takenNames && it != currentName },
+                        { it.lowercase() },
+                    ),
+                )
+        }
+    }
+    val hasExactMatch = query.isNotEmpty() && roster.any { it.equals(query, ignoreCase = true) }
 
     WideDialog(
         title = t("pick_seat_title", seatIndex + 1),
@@ -104,58 +127,118 @@ fun PickSeatPlayerDialog(
             OutlinedTextField(
                 value = typed,
                 onValueChange = { typed = it },
-                label = { Text(t("new_player_name")) },
+                label = { Text(t("roster_search_label")) },
                 singleLine = true,
+                trailingIcon = if (typed.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { typed = "" }) {
+                            Icon(Icons.Filled.Close, contentDescription = t("cancel"), tint = Muted)
+                        }
+                    }
+                } else null,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        if (query.isNotEmpty()) {
+                            val exact = roster.firstOrNull { it.equals(query, ignoreCase = true) }
+                            val chosen = exact ?: query
+                            if (chosen !in takenNames || chosen == currentName) onPick(chosen)
+                        }
+                    },
+                ),
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(8.dp))
             IconButton(
                 onClick = {
-                    if (typed.isNotBlank()) onPick(typed.trim())
+                    if (query.isNotEmpty()) onPick(query)
                 },
-                enabled = typed.isNotBlank(),
+                enabled = query.isNotEmpty(),
             ) {
                 Icon(
                     Icons.Filled.Check,
                     contentDescription = t("add"),
-                    tint = if (typed.isNotBlank()) Gold else Muted,
+                    tint = if (query.isNotEmpty()) Gold else Muted,
                 )
             }
         }
-        Spacer(Modifier.height(10.dp))
-        if (roster.isEmpty()) {
-            Text(t("roster_empty_hint"), color = Muted, fontSize = 12.sp)
-        } else {
-            Text(t("roster_pick_hint"), color = Moon, fontSize = 12.sp)
-            Spacer(Modifier.height(6.dp))
-            LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                items(roster, key = { it }) { name ->
-                    val isCurrent = name == currentName
-                    val isTaken = name in takenNames && !isCurrent
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 3.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (isCurrent) Gold.copy(alpha = 0.18f) else Surface2)
-                            .clickable(enabled = !isTaken) { onPick(name) }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            name,
-                            color = when {
-                                isCurrent -> Gold
-                                isTaken -> Muted.copy(alpha = 0.55f)
-                                else -> Color(0xFFEDE7F2)
-                            },
-                            modifier = Modifier.weight(1f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        when {
-                            isCurrent -> Icon(Icons.Filled.Check, contentDescription = null, tint = Gold)
-                            isTaken -> Text(t("already_seated"), color = Muted, fontSize = 11.sp)
+        Spacer(Modifier.height(8.dp))
+        // Живий випадаючий список підказок за введеним ім'ям
+        if (query.isNotEmpty() && !hasExactMatch) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 4.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Gold.copy(alpha = 0.16f))
+                    .border(1.dp, Gold.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                    .clickable { onPick(query) }
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = null, tint = Gold, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    t("roster_add_typed", query),
+                    color = Gold,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        when {
+            roster.isEmpty() -> {
+                Text(t("roster_empty_hint"), color = Muted, fontSize = 12.sp)
+            }
+            filteredRoster.isEmpty() -> {
+                Text(t("roster_no_matches"), color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+            }
+            else -> {
+                if (query.isEmpty()) {
+                    Text(t("roster_pick_hint"), color = Moon, fontSize = 12.sp)
+                    Spacer(Modifier.height(4.dp))
+                }
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Surface1)
+                        .border(1.dp, CardBorder, RoundedCornerShape(12.dp))
+                        .padding(4.dp),
+                ) {
+                    LazyColumn(Modifier.heightIn(max = 300.dp)) {
+                        items(filteredRoster, key = { it }) { name ->
+                            val isCurrent = name == currentName
+                            val isTaken = name in takenNames && !isCurrent
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 2.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(if (isCurrent) Gold.copy(alpha = 0.18f) else Surface2)
+                                    .clickable(enabled = !isTaken) { onPick(name) }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    name,
+                                    color = when {
+                                        isCurrent -> Gold
+                                        isTaken -> Muted.copy(alpha = 0.55f)
+                                        else -> Color(0xFFEDE7F2)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                when {
+                                    isCurrent -> Icon(Icons.Filled.Check, contentDescription = null, tint = Gold, modifier = Modifier.size(18.dp))
+                                    isTaken -> Text(t("already_seated"), color = Muted, fontSize = 11.sp)
+                                }
+                            }
                         }
                     }
                 }

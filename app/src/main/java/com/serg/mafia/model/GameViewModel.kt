@@ -344,13 +344,19 @@ class GameViewModel(
                 if (nextDay <= 1 || prevFirstId == null) {
                     alive.random().id
                 } else {
-                    val start = (prevFirstId + 1) % players.size
+                    val prevIdx = players.indexOfFirst { it.id == prevFirstId }
+                    val start = if (prevIdx >= 0) (prevIdx + 1) % players.size else 0
                     val ordered = players.drop(start) + players.take(start)
                     ordered.firstOrNull { it.alive }?.id
                 }
             }
             DayStartOrder.CLASSIC_SHIFT -> {
-                val start = if (nextDay <= 1 || prevFirstId == null) 0 else (prevFirstId + 1) % players.size
+                val start = if (nextDay <= 1 || prevFirstId == null) {
+                    0
+                } else {
+                    val prevIdx = players.indexOfFirst { it.id == prevFirstId }
+                    if (prevIdx >= 0) (prevIdx + 1) % players.size else 0
+                }
                 val ordered = players.drop(start) + players.take(start)
                 ordered.firstOrNull { it.alive }?.id
             }

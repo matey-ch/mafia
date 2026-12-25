@@ -829,7 +829,7 @@ class GameLogicTest {
     }
 
     @Test
-    fun `випадковий перший мовець 1-го дня зсувається на наступний день`() {
+    fun `випадковий перший мовець 1-го дня реально говорить першим і зсувається на наступний день`() {
         val vm = GameViewModel()
         vm.updateSetup {
             it.copy(
@@ -843,12 +843,54 @@ class GameLogicTest {
         vm.finishDeal()
         vm.finishFirstNight()
         val day1First = vm.s.lastDayFirstSpeakerId!!
+        assertEquals(day1First, vm.s.speakerId)
+        assertEquals(day1First, vm.s.speechQueue().first().id)
         vm.finishDaySpeeches()
         vm.setMafiaMiss(true)
         repeat(vm.s.nightSteps.size) { vm.nightNext() }
         vm.startDay()
         val expectedDay2 = (day1First + 1) % vm.s.players.size
         assertEquals(expectedDay2, vm.s.lastDayFirstSpeakerId)
+        assertEquals(expectedDay2, vm.s.speakerId)
+    }
+
+    @Test
+    fun `некласика з №1 + зсув іде 1, 2, 5 при вибулих 2, 3, 4`() {
+        val vm = GameViewModel()
+        vm.updateSetup {
+            it.copy(
+                nonClassic = true,
+                totalPlayers = 14,
+                mafiaCount = 3,
+                hasDoctor = false,
+                hasAvenger = false,
+                dayStartOrder = com.serg.mafia.model.DayStartOrder.CLASSIC_SHIFT,
+            )
+        }
+        vm.startDeal()
+        vm.finishDeal()
+        vm.finishFirstNight()
+        assertEquals(0, vm.s.lastDayFirstSpeakerId)
+        assertEquals(0, vm.s.speakerId)
+
+        // Перехід на День 2 без смертей → має почати №2 (id = 1)
+        vm.finishDaySpeeches()
+        vm.setMafiaMiss(true)
+        repeat(vm.s.nightSteps.size) { vm.nightNext() }
+        vm.startDay()
+        assertEquals(1, vm.s.lastDayFirstSpeakerId)
+        assertEquals(1, vm.s.speakerId)
+
+        // Вибиваємо №2, №3, №4 (id = 1, 2, 3) і переходимо на День 3 → має почати №5 (id = 4)
+        repeat(4) { vm.addFoul(1) }
+        repeat(4) { vm.addFoul(2) }
+        repeat(4) { vm.addFoul(3) }
+        vm.finishDaySpeeches()
+        vm.setMafiaMiss(true)
+        repeat(vm.s.nightSteps.size) { vm.nightNext() }
+        vm.startDay()
+        assertEquals(4, vm.s.lastDayFirstSpeakerId)
+        assertEquals(4, vm.s.speakerId)
     }
 
     @Test

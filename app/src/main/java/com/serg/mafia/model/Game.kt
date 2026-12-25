@@ -304,13 +304,14 @@ data class GameState(
         }
     }
 
-    /** Черга денних промов: День 1 починає №1, кожен наступний — після фактичного першого мовця попереднього дня (§4.3.2). */
+    /** Черга денних промов: починається з обчисленого першого мовця дня (§4.3.2 або випадковий режим). */
     fun speechQueue(): List<Player> {
         if (players.isEmpty()) return emptyList()
-        val start = if (dayNumber <= 1 || lastDayFirstSpeakerId == null) {
+        val start = if (lastDayFirstSpeakerId == null) {
             0
         } else {
-            lastDayFirstSpeakerId % players.size
+            val idx = players.indexOfFirst { it.id == lastDayFirstSpeakerId }
+            if (idx >= 0) idx else 0
         }
         val ordered = players.drop(start) + players.take(start)
         return ordered.filter { it.alive && it.id !in spokenIds }

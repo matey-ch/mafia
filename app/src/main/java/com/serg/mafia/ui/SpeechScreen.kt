@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PersonOff
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -39,35 +40,47 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.serg.mafia.audio.Sfx
+import com.serg.mafia.model.Faction
+import com.serg.mafia.model.FiimRules
 import com.serg.mafia.model.GameViewModel
-import com.serg.mafia.model.Phase
 
 @Composable
-fun SpeechScreen(vm: GameViewModel, intro: Boolean) {
+fun SpeechScreen(vm: GameViewModel) {
     val s = vm.s
     val music = LocalMusic.current
     val speaker = s.speakerId?.let { s.playerOrNull(it) } ?: return
-    val seconds = if (intro) s.setup.introSpeechSeconds else s.setup.daySpeechSeconds
+    val seconds = if (s.currentSpeakerReduced) {
+        FiimRules.REDUCED_FOUL_SPEECH_SECONDS
+    } else {
+        FiimRules.DAY_SPEECH_SECONDS
+    }
     var nominateOpen by remember { mutableStateOf(false) }
     var nomTableOpen by remember { mutableStateOf(false) }
 
+    val alreadyNominatedByOthers = s.nominations
+        .filter { it.byId != speaker.id }
+        .map { it.targetId }
+        .toSet()
+
     Screen(
-        title = if (intro) t("intro_day_title") else t("day_title", s.dayNumber),
-        subtitle = if (intro) t("intro_day_sub", seconds) else t("day_sub", seconds),
+        title = t("day_title", s.dayNumber),
+        subtitle = if (s.skipVotesRemaining > 0) {
+            t("day_sub_no_vote")
+        } else {
+            t("day_sub", seconds)
+        },
         bottom = {
             Column {
-                if (!intro) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        GhostButton(t("nominate"), Modifier.weight(1f)) { nominateOpen = true }
-                        GhostButton(t("who_nominated_short"), Modifier.weight(1f)) {
-                            nomTableOpen = true
-                        }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    GhostButton(t("nominate"), Modifier.weight(1f)) { nominateOpen = true }
+                    GhostButton(t("who_nominated_short"), Modifier.weight(1f)) {
+                        nomTableOpen = true
                     }
-                    Spacer(Modifier.height(8.dp))
                 }
+                Spacer(Modifier.height(8.dp))
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -84,12 +97,27 @@ fun SpeechScreen(vm: GameViewModel, intro: Boolean) {
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            if (s.skipVotesRemaining > 0) {
+                Text(
+                    t("vote_cancelled_banner"),
+                    color = Gold,
+                    fontSize = 13.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Gold.copy(alpha = 0.14f))
+                        .padding(10.dp),
+                )
+                Spacer(Modifier.height(10.dp))
+            }
+
             Box(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
                     .background(Surface1)
-                    .padding(vertical = 14.dp),
+                    .padding(vertical = 14.dp, horizontal = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -98,35 +126,75 @@ fun SpeechScreen(vm: GameViewModel, intro: Boolean) {
                         "${speaker.id + 1}. ${speaker.name}",
                         style = MaterialTheme.typography.headlineMedium,
                         color = Gold,
+                        textAlign = TextAlign.Center,
                     )
                     if (speaker.fouls > 0) {
                         Text(t("fouls_of", speaker.fouls), color = ErrorRed, fontSize = 13.sp)
                     }
-                }
-            }
-            Spacer(Modifier.height(18.dp))
-            SpeechTimer(
-                totalSeconds = seconds,
-                key = "${s.phase}-${s.dayNumber}-${speaker.id}",
-                onFinished = { music.sfx(Sfx.TIMEUP) },
-            )
-            Spacer(Modifier.height(16.dp))
-            if (!intro && s.candidates.isNotEmpty()) {
-                Text(t("on_vote"), color = Moon, fontSize = 13.sp)
-                Spacer(Modifier.height(4.dp))
-                Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
-                    s.candidates.forEach { candidateId ->
-                        val by = s.nominatedBy(candidateId)
-                        PlayerRow(
-                            player = s.player(candidateId),
-                            badge = "${by.size}",
-                            badgeColor = Blood,
-                            trailing = t("nominated_by", by.joinToString { s.player(it).name }),
-                            onClick = { vm.cancelNomination(candidateId) },
+                    if (s.currentSpeakerReduced) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            t("reduced_speech_note"),
+                            color = Gold,
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center,
                         )
                     }
                 }
-            } else if (!intro) {
+            }
+            Spacer(Modifier.height(16.dp))
+
+            if (s.currentSpeakerSkippedForFoul) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Surface2)
+                        .padding(18.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            t("foul3_skip_title"),
+                            color = ErrorRed,
+                            style = MaterialTheme.typography.titleLarge,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            t("foul3_skip_hint"),
+                            color = Muted,
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            } else {
+                SpeechTimer(
+                    totalSeconds = seconds,
+                    key = "${s.phase}-${s.dayNumber}-${speaker.id}-${s.currentSpeakerReduced}",
+                    onFinished = { music.sfx(Sfx.TIMEUP) },
+                )
+            }
+
+            Spacer(Modifier.height(16.dp))
+            if (s.nominations.isNotEmpty()) {
+                Text(t("on_vote"), color = Moon, fontSize = 13.sp)
+                Spacer(Modifier.height(4.dp))
+                Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
+                    s.nominations.forEachIndexed { idx, nom ->
+                        val target = s.player(nom.targetId)
+                        val by = s.player(nom.byId)
+                        PlayerRow(
+                            player = target,
+                            badge = "#${idx + 1}",
+                            badgeColor = Blood,
+                            trailing = t("nominated_by", by.name),
+                            onClick = { vm.clearNomination(nom.byId) },
+                        )
+                    }
+                }
+            } else {
                 Text(t("nobody_nominated"), color = Muted, fontSize = 13.sp)
             }
             Spacer(Modifier.height(8.dp))
@@ -139,15 +207,16 @@ fun SpeechScreen(vm: GameViewModel, intro: Boolean) {
     }
 
     if (nominateOpen) {
+        val eligible = s.alivePlayers.filter {
+            it.id != speaker.id && it.id !in alreadyNominatedByOthers
+        }
         PickPlayerDialog(
             title = t("who_nominates", speaker.name),
-            players = s.alivePlayers.filter { it.id != speaker.id },
-            selectedId = s.nominationsBy[speaker.id],
-            onClear = if (s.nominationsBy.containsKey(speaker.id)) {
+            players = eligible,
+            selectedId = s.nominationOf(speaker.id),
+            onClear = if (s.nominationOf(speaker.id) != null) {
                 { vm.clearNomination(speaker.id); nominateOpen = false }
-            } else {
-                null
-            },
+            } else null,
             onDismiss = { nominateOpen = false },
             onPick = { id ->
                 vm.nominate(speaker.id, id)
@@ -160,14 +229,68 @@ fun SpeechScreen(vm: GameViewModel, intro: Boolean) {
     }
 }
 
-/** Остання промова гравця, який вибув (уночі, на голосуванні чи за фолами — навіть якщо гра завершується). */
+/** Перестрілка (§4.4.12): по 30 секунд у порядку виставлення. */
+@Composable
+fun RevoteSpeechScreen(vm: GameViewModel) {
+    val s = vm.s
+    val music = LocalMusic.current
+    val speakerId = s.voteCandidates.getOrNull(s.revoteSpeechIndex) ?: return
+    val speaker = s.playerOrNull(speakerId) ?: return
+
+    Screen(
+        title = t("revote_title"),
+        subtitle = t("revote_sub", s.revoteSpeechIndex + 1, s.voteCandidates.size),
+        bottom = {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GhostButton(t("back"), Modifier.weight(1f)) { vm.revoteBack() }
+                BigButton(
+                    if (s.revoteSpeechIndex == s.voteCandidates.lastIndex) t("to_revote") else t("speech_done"),
+                    Modifier.weight(2f),
+                ) { vm.finishRevoteSpeech() }
+            }
+        },
+    ) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Surface1)
+                    .padding(vertical = 16.dp, horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(t("revote_speaks"), color = Muted, fontSize = 13.sp)
+                    Text(
+                        "${speaker.id + 1}. ${speaker.name}",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = Gold,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+            SpeechTimer(
+                totalSeconds = FiimRules.REVOTE_SPEECH_SECONDS,
+                key = "revote-${s.dayNumber}-${s.previousTieSet.size}-${speaker.id}",
+                onFinished = { music.sfx(Sfx.TIMEUP) },
+            )
+        }
+    }
+}
+
+/** Останнє слово (§4.4.13, §4.5.4, §7.9): рівно 60 с, роль НЕ розкривається. */
 @Composable
 fun LastSpeechScreen(vm: GameViewModel) {
     val s = vm.s
     val music = LocalMusic.current
     val speakerId = s.lastSpeechQueue.getOrNull(s.lastSpeechIndex) ?: s.speakerId ?: return
     val player = s.playerOrNull(speakerId) ?: return
-    val seconds = s.setup.daySpeechSeconds
     val sub = if (s.lastSpeechQueue.size > 1) {
         t("last_speech_sub", s.lastSpeechIndex + 1, s.lastSpeechQueue.size)
     } else {
@@ -178,10 +301,7 @@ fun LastSpeechScreen(vm: GameViewModel) {
         title = t("last_speech_title"),
         subtitle = sub,
         bottom = {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GhostButton(t("back"), Modifier.weight(1f)) { vm.lastSpeechBack() }
                 BigButton(t("speech_done"), Modifier.weight(2f)) { vm.finishLastSpeech() }
             }
@@ -193,7 +313,7 @@ fun LastSpeechScreen(vm: GameViewModel) {
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (s.winner != null || s.alivePlayers.isEmpty()) {
+            if (s.winner != null || s.isDraw) {
                 Text(
                     t("game_ended_after_speech"),
                     color = Gold,
@@ -208,16 +328,12 @@ fun LastSpeechScreen(vm: GameViewModel) {
                 )
                 Spacer(Modifier.height(14.dp))
             }
-            if (player.deathReasonKey == "death_night") {
-                RolePortraitCard(player.role, size = 120, showTitle = true)
-                Spacer(Modifier.height(12.dp))
-            }
             Box(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
                     .background(Surface1)
-                    .padding(vertical = 16.dp, horizontal = 12.dp),
+                    .padding(vertical = 20.dp, horizontal = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -230,16 +346,12 @@ fun LastSpeechScreen(vm: GameViewModel) {
                         textAlign = TextAlign.Center,
                     )
                     Spacer(Modifier.height(4.dp))
-                    Text(
-                        t(player.deathReasonKey ?: "out_mark"),
-                        color = ErrorRed,
-                        fontSize = 13.sp,
-                    )
+                    Text(t("role_not_revealed"), color = Muted, fontSize = 12.sp)
                 }
             }
             Spacer(Modifier.height(20.dp))
             SpeechTimer(
-                totalSeconds = seconds,
+                totalSeconds = FiimRules.LAST_SPEECH_SECONDS,
                 key = "last-${s.dayNumber}-${s.nightNumber}-${player.id}",
                 onFinished = { music.sfx(Sfx.TIMEUP) },
             )
@@ -280,7 +392,6 @@ fun PickPlayerDialog(
     )
 }
 
-/** Таблица «кто кого выставил»: у каждого игрока за столом свой записанный выбор. */
 @Composable
 fun NominationTableDialog(vm: GameViewModel, onDismiss: () -> Unit) {
     val s = vm.s
@@ -292,15 +403,11 @@ fun NominationTableDialog(vm: GameViewModel, onDismiss: () -> Unit) {
         title = { Text(t("nomination_table"), color = Gold) },
         text = {
             Column {
-                Text(
-                    t("nomination_table_hint"),
-                    color = Muted,
-                    fontSize = 12.sp,
-                )
+                Text(t("nomination_table_hint_fiim"), color = Muted, fontSize = 12.sp)
                 Spacer(Modifier.height(8.dp))
                 LazyColumn(Modifier.heightIn(max = 420.dp)) {
                     items(s.alivePlayers, key = { it.id }) { p ->
-                        val target = s.nominationsBy[p.id]
+                        val target = s.nominationOf(p.id)
                         PlayerRow(
                             player = p,
                             trailing = target?.let { t("arrow_to", s.player(it).name) } ?: t("nobody"),
@@ -324,15 +431,14 @@ fun NominationTableDialog(vm: GameViewModel, onDismiss: () -> Unit) {
     )
 
     picking?.let { byId ->
+        val taken = s.nominations.filter { it.byId != byId }.map { it.targetId }.toSet()
         PickPlayerDialog(
             title = t("who_nominates", s.player(byId).name),
-            players = s.alivePlayers.filter { it.id != byId },
-            selectedId = s.nominationsBy[byId],
-            onClear = if (s.nominationsBy.containsKey(byId)) {
+            players = s.alivePlayers.filter { it.id != byId && it.id !in taken },
+            selectedId = s.nominationOf(byId),
+            onClear = if (s.nominationOf(byId) != null) {
                 { vm.clearNomination(byId); picking = null }
-            } else {
-                null
-            },
+            } else null,
             onDismiss = { picking = null },
             onPick = { id ->
                 vm.nominate(byId, id)
@@ -342,21 +448,14 @@ fun NominationTableDialog(vm: GameViewModel, onDismiss: () -> Unit) {
     }
 }
 
-/** Фолы: порог пропуску промови та порог вибування задаються перед грою. */
+/** Фоли, дискваліфікація та ППК за офіційними правилами ФІІМ (§6). */
 @Composable
 fun FoulDialog(vm: GameViewModel, onDismiss: () -> Unit) {
     val s = vm.s
-    val skipAt = s.setup.foulsToSkipSpeech
-    val killAt = s.setup.foulsToKill.coerceAtLeast(1)
     var foulConfirmId by remember { mutableStateOf<Int?>(null) }
+    var dqConfirmId by remember { mutableStateOf<Int?>(null) }
+    var ppkConfirm by remember { mutableStateOf<Faction?>(null) }
 
-    val ruleText = if (skipAt > 0) {
-        t("fouls_rule_dynamic", skipAt, killAt)
-    } else {
-        t("fouls_rule_no_skip", killAt)
-    }
-
-    // Показываем живых и выбывших по фолам (чтобы случайный финальный фол можно было откатить).
     val shown = s.players.filter { it.alive || it.deathReasonKey == "death_fouls" }
 
     AlertDialog(
@@ -365,13 +464,9 @@ fun FoulDialog(vm: GameViewModel, onDismiss: () -> Unit) {
         title = { Text(t("fouls_title"), color = Color(0xFFEDE7F2)) },
         text = {
             Column {
-                Text(
-                    ruleText,
-                    color = Muted,
-                    fontSize = 12.sp,
-                )
+                Text(t("fouls_rule_fiim"), color = Muted, fontSize = 12.sp)
                 Spacer(Modifier.height(8.dp))
-                LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                LazyColumn(Modifier.heightIn(max = 360.dp)) {
                     items(shown, key = { it.id }) { p ->
                         PlayerRow(
                             player = p,
@@ -384,24 +479,34 @@ fun FoulDialog(vm: GameViewModel, onDismiss: () -> Unit) {
                             },
                             onClick = if (p.alive) {
                                 {
-                                    if (p.fouls + 1 >= killAt) {
+                                    if (p.fouls + 1 >= FiimRules.FOULS_REMOVE) {
                                         foulConfirmId = p.id
                                     } else {
                                         vm.addFoul(p.id)
                                     }
                                 }
-                            } else {
-                                null
-                            },
+                            } else null,
                             extra = {
                                 if (p.fouls > 0) {
                                     IconButton(onClick = { vm.removeFoul(p.id) }) {
                                         Icon(Icons.Filled.Remove, contentDescription = t("foul_minus"), tint = Moon)
                                     }
                                 }
+                                if (p.alive) {
+                                    IconButton(onClick = { dqConfirmId = p.id }) {
+                                        Icon(Icons.Filled.PersonOff, contentDescription = t("dq_player"), tint = ErrorRed)
+                                    }
+                                }
                             },
                         )
                     }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(t("ppk_label"), color = Muted, fontSize = 12.sp)
+                Spacer(Modifier.height(4.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GhostButton(t("ppk_red"), Modifier.weight(1f)) { ppkConfirm = Faction.RED }
+                    GhostButton(t("ppk_black"), Modifier.weight(1f)) { ppkConfirm = Faction.BLACK }
                 }
             }
         },
@@ -410,30 +515,71 @@ fun FoulDialog(vm: GameViewModel, onDismiss: () -> Unit) {
         },
     )
 
-    // Подтверждение перед смертью игрока за фолами
     foulConfirmId?.let { pid ->
         val pp = s.player(pid)
-        val nextCount = pp.fouls + 1
         AlertDialog(
             onDismissRequest = { foulConfirmId = null },
             containerColor = Surface1,
-            title = { Text(t("foul_out_confirm_title", nextCount), color = Color(0xFFEDE7F2)) },
-            text = { Text(t("foul_out_confirm_body", pp.name, nextCount), color = Muted) },
+            title = { Text(t("foul_out_confirm_title", FiimRules.FOULS_REMOVE), color = Color(0xFFEDE7F2)) },
+            text = { Text(t("foul_out_confirm_body_fiim", pp.name), color = Muted) },
             confirmButton = {
-                TextButton(onClick = { vm.addFoul(pid); foulConfirmId = null }) {
-                    Text(t("foul3_confirm_yes"), color = ErrorRed)
-                }
+                TextButton(onClick = {
+                    vm.addFoul(pid)
+                    foulConfirmId = null
+                    onDismiss()
+                }) { Text(t("foul3_confirm_yes"), color = ErrorRed) }
             },
             dismissButton = {
-                TextButton(onClick = { foulConfirmId = null }) {
-                    Text(t("cancel"), color = Gold)
-                }
+                TextButton(onClick = { foulConfirmId = null }) { Text(t("cancel"), color = Gold) }
+            },
+        )
+    }
+
+    dqConfirmId?.let { pid ->
+        val pp = s.player(pid)
+        AlertDialog(
+            onDismissRequest = { dqConfirmId = null },
+            containerColor = Surface1,
+            title = { Text(t("dq_confirm_title"), color = Color(0xFFEDE7F2)) },
+            text = { Text(t("dq_confirm_body", pp.name), color = Muted) },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.disqualifyPlayer(pid)
+                    dqConfirmId = null
+                    onDismiss()
+                }) { Text(t("dq_player"), color = ErrorRed) }
+            },
+            dismissButton = {
+                TextButton(onClick = { dqConfirmId = null }) { Text(t("cancel"), color = Gold) }
+            },
+        )
+    }
+
+    ppkConfirm?.let { offending ->
+        AlertDialog(
+            onDismissRequest = { ppkConfirm = null },
+            containerColor = Surface1,
+            title = { Text(t("ppk_confirm_title"), color = Color(0xFFEDE7F2)) },
+            text = {
+                Text(
+                    t("ppk_confirm_body", t(factionKey(offending))),
+                    color = Muted,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.awardOppositeTeamVictory(offending)
+                    ppkConfirm = null
+                    onDismiss()
+                }) { Text(t("ppk_confirm_yes"), color = ErrorRed) }
+            },
+            dismissButton = {
+                TextButton(onClick = { ppkConfirm = null }) { Text(t("cancel"), color = Gold) }
             },
         )
     }
 }
 
-/** Экран-заглушка на случай, если круг речей закончился в неожиданной фазе. */
 @Composable
 fun EmptySpeechScreen(vm: GameViewModel) {
     Screen(
@@ -441,12 +587,7 @@ fun EmptySpeechScreen(vm: GameViewModel) {
         bottom = {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GhostButton(t("back"), Modifier.weight(1f)) { vm.speechBack() }
-                BigButton(
-                    if (vm.s.phase == Phase.DAY) t("to_vote") else t("to_night"),
-                    Modifier.weight(2f),
-                ) {
-                    vm.finishSpeech()
-                }
+                BigButton(t("next"), Modifier.weight(2f)) { vm.finishSpeech() }
             }
         },
     ) {

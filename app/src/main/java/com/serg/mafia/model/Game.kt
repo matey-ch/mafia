@@ -1,26 +1,39 @@
 package com.serg.mafia.model
 
 enum class Phase {
-    SETUP,        // ведущий собирает стол
-    DEAL,         // раздача ролей, телефон идёт по кругу
-    INTRO_NIGHT,  // знакомство: фракции открывают глаза по очереди
-    INTRO_DAY,    // первое знакомство: речь по 30 секунд
-    NIGHT,        // ночные ходы
-    MORNING,      // итог ночи
-    DAY,          // речи и выставление на голосование
-    VOTE,         // голосование
-    LAST_SPEECH,  // последняя речь выбывшего игрока
-    GAME_OVER,
+    SETUP,          // екран підготовки столу (10 гравців)
+    DEAL,           // роздача карт по черзі
+    FIRST_NIGHT,    // перша ніч: договірка (60 с) → шериф (10 с) → вільна посадка (30 с)
+    DAY,            // денне обговорення (60 с; при 3 фолах пропуск / 30 с при 3–4 гравцях)
+    VOTE,           // голосування у порядку виставлення
+    REVOTE_SPEECH,  // перестрілка: промови по 30 с
+    RAISE_VOTE,     // голосування за підйом усіх кандидатів у повторній нічиїй
+    NIGHT,          // 2-га і наступні ночі: стрільба → дон (10 с) → шериф (10 с)
+    BEST_MOVE,      // найкращий хід першого вбитого в 2-гу ніч (20 с, до 3 номерів)
+    MORNING,        // ранок: оголошення результату ночі
+    LAST_SPEECH,    // останнє слово (60 с, роль НЕ розкривається)
+    GAME_OVER,      // фінал гри (перемога команди або нічия)
 }
 
-/** Куда перейти после завершения очереди последних речей. */
+enum class FirstNightStep(val titleKey: String, val promptKey: String, val timerSeconds: Int) {
+    MAFIA_INTRO("intro_mafia", "intro_mafia_q", FiimRules.MAFIA_INTRO_SECONDS),
+    SHERIFF_MARK("intro_sheriff", "intro_sheriff_q", FiimRules.SHERIFF_INTRO_SECONDS),
+    FREE_SEATING("free_seating_title", "free_seating_q", FiimRules.FREE_SEATING_SECONDS),
+}
+
+enum class NightStepRole(val titleKey: String, val promptKey: String, val timerSeconds: Int) {
+    MAFIA_SHOOT("step_mafia", "step_mafia_q", FiimRules.NIGHT_SHOOT_SECONDS),
+    DON_CHECK("step_don", "step_don_q", FiimRules.DON_CHECK_SECONDS),
+    SHERIFF_CHECK("step_sheriff", "step_sheriff_q", FiimRules.SHERIFF_CHECK_SECONDS),
+}
+
 enum class AfterLastSpeech {
-    RESUME_PHASE,
     START_DAY,
-    START_VOTE,
     BEGIN_NIGHT,
     GAME_OVER,
 }
+
+data class Nomination(val byId: Int, val targetId: Int) : java.io.Serializable
 
 data class Player(
     val id: Int,
@@ -28,45 +41,27 @@ data class Player(
     val role: Role,
     val alive: Boolean = true,
     val fouls: Int = 0,
-    /** Второй фол снимает ОДНУ ближайшую речь и после этого сгорает. */
+    /** Третій фол забирає одну найближчу хвилину (або дає 30 с при 3–4 гравцях). */
     val speechSkipPending: Boolean = false,
     val deathReasonKey: String? = null,
     val deathDay: Int = 0,
 ) : java.io.Serializable
 
-/** Что роли выбрали этой ночью. Заполняется по шагам, применяется в конце ночи. */
 data class NightActions(
-    val butterflyTarget: Int? = null,
     val mafiaTarget: Int? = null,
     val mafiaMissed: Boolean = false,
     val donCheck: Int? = null,
-    val doctorTarget: Int? = null,
     val sheriffCheck: Int? = null,
-    val maniacTarget: Int? = null,
-) : java.io.Serializable
-
-/** Запись журнала: ключ перевода и подстановки — язык выбирается при показе. */
-data class LogEntry(val key: String, val args: List<Any> = emptyList()) : java.io.Serializable
-
-/** Один шаг ночи: кого будим и что он выбирает (тексты — ключи перевода). */
-data class NightStep(
-    val role: Role,
-    val titleKey: String,
-    val promptKey: String,
-    /** Показывать ли ведущему принадлежность каждого игрока прямо в списке. */
-    val revealFactions: Boolean = false,
-    /** Показывать ли, кто из списка комиссар (шаг дона). */
-    val revealSheriff: Boolean = false,
-    val allowSkip: Boolean = true,
 ) : java.io.Serializable
 
 data class NightOutcome(
-    val killed: List<Int> = emptyList(),
-    val savedByDoctor: Int? = null,
-    val blocked: Int? = null,
+    val killedId: Int? = null,
     val sheriffResult: Pair<Int, Faction>? = null,
     val donFoundSheriff: Boolean = false,
 ) : java.io.Serializable
+
+/** Запис журналу: ключ перекладу та підстановки. */
+data class LogEntry(val key: String, val args: List<Any> = emptyList()) : java.io.Serializable
 
 data class GameState(
     val setup: Setup = Setup(),
@@ -76,147 +71,96 @@ data class GameState(
     val nightNumber: Int = 0,
 
     val dealIndex: Int = 0,
-    val introStepIndex: Int = 0,
+    val firstNightStepIndex: Int = 0,
+
     val speakerId: Int? = null,
     val spokenIds: List<Int> = emptyList(),
-    /** Игроки, пропустившие речь автоматически из-за фолов в текущем круге. */
-    val autoSkippedIds: List<Int> = emptyList(),
+    /** Поточний мовець має 30 с (3 фоли при 3–4 живих гравцях). */
+    val currentSpeakerReduced: Boolean = false,
+    /** Поточний мовець пропускає хвилину через 3 фоли, але може виставити гравця (§6.4). */
+    val currentSpeakerSkippedForFoul: Boolean = false,
+    /** Хто в поточному колі витратив 3-фольний штраф на промову (для коректного «Назад»). */
+    val foulPenaltyUsedIds: List<Int> = emptyList(),
 
+    /** Виставлення поточного дня — строго у порядку оголошення (§4.4.4). */
+    val nominations: List<Nomination> = emptyList(),
+
+    /** Голосування і перестрілка. */
+    val voteCandidates: List<Int> = emptyList(),
+    val votes: Map<Int, Int> = emptyMap(),
+    val previousTieSet: List<Int> = emptyList(),
+    val revoteSpeechIndex: Int = 0,
+    val raiseVotesFor: Int = 0,
+
+    /** Кількість найближчих голосувань, які пропускаються через вилучення (§7.1–7.2). */
+    val skipVotesRemaining: Int = 0,
+    val voteOutcomeDecidedToday: Boolean = false,
+    /** Кількість вибулих гравців до завершення 2-ї ночі (для права на найкращий хід, §7.10). */
+    val removedBeforeNight2: Int = 0,
+
+    /** Ніч 2+: 0 = MAFIA_SHOOT, 1 = DON_CHECK, 2 = SHERIFF_CHECK. */
     val nightStepIndex: Int = 0,
     val night: NightActions = NightActions(),
     val lastNight: NightOutcome = NightOutcome(),
-    val firstNightMissDecided: Boolean = false,
 
-    /** кто выставил -> кого выставил; у каждого игрока свой записанный выбор */
-    val nominationsBy: Map<Int, Int> = emptyMap(),
-    val votes: Map<Int, Int> = emptyMap(),
+    /** Найкращий хід (тільки 2-га ніч, §4.5.9 / §8.2). */
+    val bestMovePlayerId: Int? = null,
+    val bestMovePicks: List<Int> = emptyList(),
 
-    /** Очередь последних речей умерших игроков. */
+    /** Нічийна серія (§7.7): 3 ночі поспіль без зміни кількості гравців. */
+    val idleNightCount: Int = 0,
+    val nightStartAliveCount: Int = FiimRules.PLAYER_COUNT,
+
+    /** Черга останніх слів (60 с, роль НЕ розкривається). */
     val lastSpeechQueue: List<Int> = emptyList(),
     val lastSpeechIndex: Int = 0,
     val afterLastSpeech: AfterLastSpeech? = null,
-    val lastSpeechReturnPhase: Phase? = null,
-    val lastSpeechReturnSpeakerId: Int? = null,
     val lastSpeechSourcePhase: Phase? = null,
-    val lastVotedOutId: Int? = null,
+    val lastVotedOutIds: List<Int> = emptyList(),
 
     val log: List<LogEntry> = emptyList(),
     val winner: Faction? = null,
+    val isDraw: Boolean = false,
+    val ppkReason: Boolean = false,
 ) : java.io.Serializable {
     val alivePlayers: List<Player> get() = players.filter { it.alive }
+    val aliveBlack: List<Player> get() = players.filter { it.alive && it.role.isBlack }
 
-    /** Кандидаты дня в порядке появления. */
-    val candidates: List<Int> get() = nominationsBy.values.distinct()
+    /** Кандидати поточного дня у порядку виставлення. */
+    val candidates: List<Int> get() = nominations.map { it.targetId }
 
-    /** Кто выставил этого кандидата. */
-    fun nominatedBy(candidateId: Int): List<Int> =
-        nominationsBy.filterValues { it == candidateId }.keys.toList()
+    fun nominatedBy(candidateId: Int): Int? =
+        nominations.firstOrNull { it.targetId == candidateId }?.byId
+
+    fun nominationOf(byId: Int): Int? =
+        nominations.firstOrNull { it.byId == byId }?.targetId
+
     fun player(id: Int): Player = players.first { it.id == id }
     fun playerOrNull(id: Int?): Player? = id?.let { pid -> players.firstOrNull { it.id == pid } }
     fun holders(role: Role): List<Player> = players.filter { it.role == role }
     fun aliveHolders(role: Role): List<Player> = players.filter { it.role == role && it.alive }
 
-    val aliveBlack: List<Player> get() = players.filter { it.alive && it.role.isBlack }
+    val firstNightSteps: List<FirstNightStep> get() = FirstNightStep.entries
+    val nightSteps: List<NightStepRole> get() = NightStepRole.entries
 
-    /** Шаги текущей ночи: порядок бабочка → мафия → дон → врач → комиссар → маньяк.
-     *  Выбывшие роли, участвующие в партии, остаются шагом — ведущий видит заглушку. */
-    val nightSteps: List<NightStep>
-        get() {
-            val steps = ArrayList<NightStep>(6)
-            if (holders(Role.BUTTERFLY).isNotEmpty()) {
-                steps += NightStep(
-                    Role.BUTTERFLY,
-                    "step_butterfly",
-                    "step_butterfly_q",
-                )
-            }
-            if (players.any { it.role.isBlack }) {
-                steps += NightStep(
-                    Role.MAFIA,
-                    "step_mafia",
-                    "step_mafia_q",
-                )
-            }
-            if (holders(Role.DON).isNotEmpty() && holders(Role.SHERIFF).isNotEmpty()) {
-                steps += NightStep(
-                    Role.DON,
-                    "step_don",
-                    "step_don_q",
-                    revealSheriff = true,
-                )
-            }
-            if (holders(Role.DOCTOR).isNotEmpty()) {
-                steps += NightStep(
-                    Role.DOCTOR,
-                    "step_doctor",
-                    "step_doctor_q",
-                )
-            }
-            if (holders(Role.SHERIFF).isNotEmpty()) {
-                steps += NightStep(
-                    Role.SHERIFF,
-                    "step_sheriff",
-                    "step_sheriff_q",
-                    revealFactions = true,
-                )
-            }
-            if (holders(Role.MANIAC).isNotEmpty()) {
-                steps += NightStep(
-                    Role.MANIAC,
-                    "step_maniac",
-                    "step_maniac_q",
-                )
-            }
-            return steps
-        }
-
-    /** Шаги знакомства: мафия знакомится первой, дальше остальные по одному. */
-    val introSteps: List<NightStep>
-        get() {
-            val steps = ArrayList<NightStep>(6)
-            if (aliveBlack.isNotEmpty()) {
-                steps += NightStep(
-                    Role.MAFIA,
-                    "intro_mafia",
-                    "intro_mafia_q",
-                )
-            }
-            if (holders(Role.DON).isNotEmpty()) {
-                steps += NightStep(Role.DON, "intro_don", "intro_don_q")
-            }
-            if (holders(Role.BUTTERFLY).isNotEmpty()) {
-                steps += NightStep(Role.BUTTERFLY, "intro_butterfly", "intro_butterfly_q")
-            }
-            if (holders(Role.DOCTOR).isNotEmpty()) {
-                steps += NightStep(Role.DOCTOR, "intro_doctor", "intro_doctor_q")
-            }
-            if (holders(Role.SHERIFF).isNotEmpty()) {
-                steps += NightStep(Role.SHERIFF, "intro_sheriff", "intro_sheriff_q")
-            }
-            if (holders(Role.MANIAC).isNotEmpty()) {
-                steps += NightStep(Role.MANIAC, "intro_maniac", "intro_maniac_q")
-            }
-            return steps
-        }
-
-    /** Кто должен открыть глаза на этом шаге знакомства. */
-    fun introActors(step: NightStep): List<Player> = when (step.role) {
-        Role.MAFIA -> players.filter { it.role.isBlack }
-        else -> holders(step.role)
-    }
-
-    val isFirstNight: Boolean get() = nightNumber == 1
-
-    /** Кто ещё не говорил в этом круге (мёртвые и «пропускающие речь» отсеиваются отдельно). */
+    /** Черга денних промов: День 1 починає №1, кожен наступний — з наступного місця за колом (§4.3.2). */
     fun speechQueue(): List<Player> {
-        val start = if (players.isEmpty()) 0 else (dayNumber - 1).coerceAtLeast(0) % players.size
+        if (players.isEmpty()) return emptyList()
+        val start = ((dayNumber - 1).coerceAtLeast(0)) % players.size
         val ordered = players.drop(start) + players.take(start)
         return ordered.filter { it.alive && it.id !in spokenIds }
     }
+
+    /** Чи вгадано чорних у найкращому ході (для підрахунку бонусу §8.2.4). */
+    val bestMoveBlackHits: Int
+        get() = bestMovePicks.count { id -> playerOrNull(id)?.role?.isBlack == true }
 }
+
+/** §4.4.12.4 / §7.8 / §7.11: підйом усіх гравців або 3 при 9 заборонений. */
+fun isRaiseForbidden(aliveCount: Int, tiedCount: Int): Boolean =
+    tiedCount >= aliveCount || (aliveCount == 9 && tiedCount == 3)
 
 fun winnerKey(f: Faction): String = when (f) {
     Faction.RED -> "win_red"
     Faction.BLACK -> "win_black"
-    Faction.MANIAC -> "win_maniac"
 }

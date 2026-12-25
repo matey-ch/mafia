@@ -250,7 +250,7 @@ fun PlayerRow(
                 val marks = buildList {
                     if (!player.alive) add(t(player.deathReasonKey ?: "out_mark"))
                     if (player.fouls > 0) add(t("fouls_mark", player.fouls))
-                    if (player.speechSkipPending) add(t("skip_speech_mark"))
+                    if (player.speechSkipPending) add(t("foul_skip"))
                 }
                 if (marks.isNotEmpty()) {
                     Text(

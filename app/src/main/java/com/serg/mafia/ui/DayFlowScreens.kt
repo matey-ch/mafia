@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -40,14 +41,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.serg.mafia.model.Faction
+import com.serg.mafia.model.FiimRules
 import com.serg.mafia.model.GameViewModel
+import com.serg.mafia.model.isRaiseForbidden
 import com.serg.mafia.model.winnerKey
 
+/** Ранок за ФІІМ (§4.5.4): роль убитого НЕ розкривається! */
 @Composable
 fun MorningScreen(vm: GameViewModel) {
     val s = vm.s
-    val killed = s.lastNight.killed
+    val killedId = s.lastNight.killedId
 
     Screen(
         title = t("morning_title"),
@@ -56,7 +59,7 @@ fun MorningScreen(vm: GameViewModel) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GhostButton(t("back"), Modifier.weight(1f)) { vm.morningBack() }
                 BigButton(
-                    if (killed.isNotEmpty()) t("to_last_speech") else t("start_day"),
+                    if (killedId != null) t("to_last_speech") else t("start_day"),
                     Modifier.weight(2f),
                 ) { vm.startDay() }
             }
@@ -68,90 +71,119 @@ fun MorningScreen(vm: GameViewModel) {
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (killed.isEmpty()) {
-                Spacer(Modifier.height(24.dp))
-                Text(t("all_survived"), style = MaterialTheme.typography.headlineMedium, color = Gold)
-                if (s.lastNight.savedByDoctor != null) {
-                    Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(20.dp))
+            if (killedId == null) {
+                Text(
+                    t("all_survived"),
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = Gold,
+                    textAlign = TextAlign.Center,
+                )
+                if (s.idleNightCount > 0) {
+                    Spacer(Modifier.height(10.dp))
                     Text(
-                        t("doctor_saved"),
-                        color = Muted,
+                        t("idle_nights_mark", s.idleNightCount, FiimRules.DRAW_IDLE_NIGHTS),
+                        color = Moon,
                         fontSize = 14.sp,
                     )
                 }
             } else {
+                val p = s.player(killedId)
                 Text(t("city_lost"), color = Muted, fontSize = 14.sp)
-                Spacer(Modifier.height(10.dp))
-                killed.forEach { id ->
-                    val p = s.player(id)
+                Spacer(Modifier.height(12.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Surface1)
+                        .padding(vertical = 22.dp, horizontal = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        RolePortraitCard(p.role, size = 150, showTitle = false)
-                        Spacer(Modifier.height(8.dp))
                         Text(
                             "${p.id + 1}. ${p.name}",
                             style = MaterialTheme.typography.headlineMedium,
-                            color = Color(0xFFEDE7F2),
+                            color = ErrorRed,
+                            textAlign = TextAlign.Center,
                         )
-                        Text(t(p.role.titleKey), color = factionColor(p.role.faction), fontSize = 16.sp)
+                        Spacer(Modifier.height(6.dp))
+                        Text(t("role_not_revealed"), color = Muted, fontSize = 13.sp)
                     }
-                    Spacer(Modifier.height(16.dp))
+                }
+                if (s.bestMovePicks.isNotEmpty() && s.bestMovePlayerId == killedId) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        t("best_move_picked", s.bestMovePicks.sorted().joinToString { "${it + 1}" }),
+                        color = Gold,
+                        fontSize = 14.sp,
+                    )
                 }
             }
             Spacer(Modifier.height(16.dp))
-            Text(
-                t("alive_count", s.alivePlayers.size),
-                color = Muted,
-                fontSize = 13.sp,
-            )
+            Text(t("alive_count", s.alivePlayers.size), color = Muted, fontSize = 13.sp)
         }
     }
 }
 
+/** Голосування за ФІІМ (§4.4.4–4.4.12): строго в порядку виставлення, нічия → перестрілка / підйом. */
 @Composable
 fun VoteScreen(vm: GameViewModel) {
     val s = vm.s
     val leaders = vm.voteLeaders
-    // Кандидаты — те, кого выставили, плюс добавленные ведущим вручную.
-    val candidates = s.votes.keys.toList().ifEmpty { s.candidates }
-    var addOpen by remember { mutableStateOf(false) }
+    val candidates = s.voteCandidates
+    val uncast = vm.uncastVotes
     var skipConfirmOpen by remember { mutableStateOf(false) }
 
+    val primaryLabel = when {
+        leaders.size == 1 -> t("expel", s.player(leaders[0]).name)
+        leaders.size >= 2 && leaders == s.previousTieSet -> {
+            if (isRaiseForbidden(s.alivePlayers.size, leaders.size)) {
+                t("tie_to_night")
+            } else {
+                t("to_raise_vote")
+            }
+        }
+        leaders.size >= 2 -> t("to_revote_speeches")
+        else -> t("put_votes")
+    }
+
     Screen(
-        title = t("vote_title"),
+        title = if (s.previousTieSet.isNotEmpty()) t("revote_vote_title") else t("vote_title"),
         subtitle = t("vote_sub", s.dayNumber, s.alivePlayers.size),
         bottom = {
             Column {
-                when {
-                    leaders.size == 1 -> BigButton(t("expel", s.player(leaders[0]).name)) {
-                        vm.eliminate(leaders[0])
-                    }
-                    leaders.size > 1 -> Text(
-                        t("tie") + leaders.joinToString { s.player(it).name } + t("tie_hint"),
+                if (uncast > 0 && candidates.isNotEmpty()) {
+                    GhostButton(
+                        t("assign_remaining_votes", uncast, s.player(candidates.last()).id + 1),
+                        Modifier.fillMaxWidth(),
+                    ) { vm.assignRemainingVotesToLast() }
+                    Spacer(Modifier.height(6.dp))
+                }
+                if (leaders.size >= 2) {
+                    Text(
+                        t("tie") + leaders.joinToString { "${it + 1}. ${s.player(it).name}" },
                         color = Gold,
                         fontSize = 13.sp,
-                        modifier = Modifier.padding(bottom = 8.dp),
-                    )
-                    else -> Text(
-                        t("put_votes"),
-                        color = Muted,
-                        fontSize = 13.sp,
-                        modifier = Modifier.padding(bottom = 8.dp),
+                        modifier = Modifier.padding(bottom = 6.dp),
                     )
                 }
+                BigButton(
+                    primaryLabel,
+                    enabled = leaders.isNotEmpty(),
+                ) { vm.submitVote() }
                 Spacer(Modifier.height(6.dp))
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    GhostButton(t("back"), Modifier.weight(0.8f)) { vm.voteBack() }
-                    GhostButton(t("add_player"), Modifier.weight(1f)) { addOpen = true }
-                    GhostButton(t("nobody_out"), Modifier.weight(1.1f)) { skipConfirmOpen = true }
+                    GhostButton(t("back"), Modifier.weight(1f)) { vm.voteBack() }
+                    GhostButton(t("nobody_out"), Modifier.weight(1f)) { skipConfirmOpen = true }
                 }
             }
         },
     ) {
         LazyColumn(Modifier.fillMaxSize()) {
-            items(candidates, key = { it }) { id ->
+            itemsIndexed(candidates, key = { _, id -> id }) { idx, id ->
                 val p = s.player(id)
                 val votes = s.votes[id] ?: 0
                 val isLeader = id in leaders
@@ -166,20 +198,17 @@ fun VoteScreen(vm: GameViewModel) {
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "${p.id + 1}. ${p.name}",
+                            "#${idx + 1}  ${p.id + 1}. ${p.name}",
                             color = Color(0xFFEDE7F2),
                             fontWeight = FontWeight.Medium,
                         )
-                        val by = s.nominatedBy(id)
-                        Text(
-                            if (by.isEmpty()) {
-                                t("added_by_host")
-                            } else {
-                                t("nominated_by", by.joinToString { s.player(it).name })
-                            },
-                            color = Muted,
-                            fontSize = 12.sp,
-                        )
+                        s.nominatedBy(id)?.let { byId ->
+                            Text(
+                                t("nominated_by", s.player(byId).name),
+                                color = Muted,
+                                fontSize = 12.sp,
+                            )
+                        }
                     }
                     VoteStep(false, t("vote_minus", p.name)) { vm.setVote(id, votes - 1) }
                     Text(
@@ -187,29 +216,13 @@ fun VoteScreen(vm: GameViewModel) {
                         color = if (isLeader) ErrorRed else Gold,
                         fontWeight = FontWeight.Bold,
                         fontSize = 22.sp,
-                        modifier = Modifier
-                            .width(46.dp)
-                            .padding(horizontal = 6.dp),
+                        modifier = Modifier.width(44.dp),
                         textAlign = TextAlign.Center,
                     )
                     VoteStep(true, t("vote_plus", p.name)) { vm.setVote(id, votes + 1) }
                 }
-                if (leaders.size > 1 && isLeader) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 6.dp),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        GhostButton(t("expel", p.name)) { vm.eliminate(id) }
-                    }
-                }
             }
         }
-    }
-
-    if (addOpen) {
-        AddVoteCandidateDialog(vm) { addOpen = false }
     }
 
     if (skipConfirmOpen) {
@@ -232,18 +245,64 @@ fun VoteScreen(vm: GameViewModel) {
     }
 }
 
+/** Голосування за підйом усіх кандидатів у повторній нічиїй (§4.4.12.3). */
 @Composable
-private fun AddVoteCandidateDialog(vm: GameViewModel, onDismiss: () -> Unit) {
+fun RaiseVoteScreen(vm: GameViewModel) {
     val s = vm.s
-    PickPlayerDialog(
-        title = t("who_to_add"),
-        players = s.alivePlayers.filter { it.id !in s.votes.keys },
-        onDismiss = onDismiss,
-        onPick = { id ->
-            vm.addVoteCandidate(id)
-            onDismiss()
+    val names = s.voteCandidates.joinToString { "${it + 1}. ${s.player(it).name}" }
+    val alive = s.alivePlayers.size
+    val needed = alive / 2 + 1
+    val willLeave = s.raiseVotesFor >= needed
+
+    Screen(
+        title = t("raise_vote_title"),
+        subtitle = t("raise_vote_sub", needed, alive),
+        bottom = {
+            Column {
+                BigButton(
+                    if (willLeave) t("raise_vote_out") else t("raise_vote_stay"),
+                ) { vm.submitRaiseVote() }
+                Spacer(Modifier.height(8.dp))
+                GhostButton(t("back"), Modifier.fillMaxWidth()) { vm.raiseVoteBack() }
+            }
         },
-    )
+    ) {
+        Column(
+            Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                t("raise_vote_question", names),
+                color = Gold,
+                style = MaterialTheme.typography.titleLarge,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(24.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                VoteStep(false, t("vote_minus", t("raise_vote_title"))) {
+                    vm.setRaiseVotesFor(s.raiseVotesFor - 1)
+                }
+                Text(
+                    "${s.raiseVotesFor}",
+                    fontSize = 40.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (willLeave) ErrorRed else Gold,
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                )
+                VoteStep(true, t("vote_plus", t("raise_vote_title"))) {
+                    vm.setRaiseVotesFor(s.raiseVotesFor + 1)
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(
+                t("raise_vote_hint", needed),
+                color = Muted,
+                fontSize = 13.sp,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
 }
 
 @Composable
@@ -268,7 +327,16 @@ private fun VoteStep(isAdd: Boolean, contentDesc: String, onClick: () -> Unit) {
 @Composable
 fun GameOverScreen(vm: GameViewModel) {
     val s = vm.s
-    val winner = s.winner ?: Faction.RED
+    val heading = when {
+        s.isDraw -> t("win_draw")
+        s.winner != null -> t(winnerKey(s.winner))
+        else -> t("game_over")
+    }
+    val headingColor = when {
+        s.isDraw -> Moon
+        s.winner != null -> factionColor(s.winner)
+        else -> Gold
+    }
 
     Screen(
         title = t("game_over"),
@@ -279,20 +347,46 @@ fun GameOverScreen(vm: GameViewModel) {
                     Spacer(Modifier.height(8.dp))
                     GhostButton(t("back_to_last_speech"), Modifier.fillMaxWidth()) { vm.gameOverBack() }
                 }
-                Spacer(Modifier.height(8.dp))
-                GhostButton(t("change_setup"), Modifier.fillMaxWidth()) { vm.backToSetup() }
             }
         },
     ) {
         LazyColumn(Modifier.fillMaxSize()) {
             item {
-                // Переможець крупним блоком
                 Text(
-                    t(winnerKey(winner)),
+                    heading,
                     style = MaterialTheme.typography.headlineMedium,
-                    color = factionColor(winner),
-                    modifier = Modifier.padding(bottom = 16.dp),
+                    color = headingColor,
+                    modifier = Modifier.padding(bottom = if (s.ppkReason) 4.dp else 12.dp),
                 )
+                if (s.ppkReason) {
+                    Text(t("ppk_result_note"), color = ErrorRed, fontSize = 13.sp, modifier = Modifier.padding(bottom = 12.dp))
+                }
+                if (s.bestMovePlayerId != null && s.bestMovePicks.isNotEmpty()) {
+                    val bmPlayer = s.player(s.bestMovePlayerId)
+                    val hits = s.bestMoveBlackHits
+                    val bonus = when (hits) {
+                        3 -> "+0.7"
+                        2 -> "+0.5"
+                        else -> "0"
+                    }
+                    Text(
+                        t(
+                            "best_move_result",
+                            bmPlayer.name,
+                            s.bestMovePicks.sorted().joinToString { "${it + 1}" },
+                            hits,
+                            bonus,
+                        ),
+                        color = Gold,
+                        fontSize = 13.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Gold.copy(alpha = 0.12f))
+                            .padding(10.dp),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
             }
             items(s.players, key = { it.id }) { p ->
                 PlayerRow(

@@ -5,78 +5,50 @@ import com.serg.mafia.ui.Lang
 import com.serg.mafia.ui.STRINGS
 import com.serg.mafia.ui.tr
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Перевод без дыр: недостающий ключ виден только на живом столе, и это поздно. */
+/** Перевірка українського словника (зараз підтримується лише UK). */
 class I18nTest {
 
     @Test
-    fun `во всех языках одинаковый набор ключей`() {
-        val uk = STRINGS[Lang.UK]!!.keys
-        Lang.entries.forEach { lang ->
-            val keys = STRINGS[lang]!!.keys
-            assertEquals("нет ключей в ${lang.code}: " + (uk - keys), emptySet<String>(), uk - keys)
-            assertEquals("лишние ключи в ${lang.code}: " + (keys - uk), emptySet<String>(), keys - uk)
-        }
-    }
-
-    @Test
-    fun `у каждой роли есть название и подсказка на каждом языке`() {
+    fun `у кожної ролі є назва і підказка українською`() {
         Role.entries.forEach { role ->
-            Lang.entries.forEach { lang ->
-                assertTrue(role.titleKey in STRINGS[lang]!!)
-                assertTrue(role.hintKey in STRINGS[lang]!!)
-            }
+            assertTrue(role.titleKey in STRINGS[Lang.UK]!!)
+            assertTrue(role.hintKey in STRINGS[Lang.UK]!!)
         }
     }
 
     @Test
-    fun `язык по умолчанию определяется локалью устройства`() {
-        val orig = java.util.Locale.getDefault()
-        try {
-            java.util.Locale.setDefault(java.util.Locale("uk"))
-            assertEquals(Lang.UK, Lang.of(null))
-            assertEquals(Lang.UK, Lang.of("xx"))
-            java.util.Locale.setDefault(java.util.Locale("ru"))
-            assertEquals(Lang.RU, Lang.of(null))
-            assertEquals(Lang.RU, Lang.of("xx"))
-            java.util.Locale.setDefault(java.util.Locale("en"))
-            assertEquals(Lang.EN, Lang.of(null))
-            assertEquals(Lang.EN, Lang.of("xx"))
-            java.util.Locale.setDefault(java.util.Locale("de"))
-            assertEquals(Lang.EN, Lang.of(null))
-            assertEquals(Lang.EN, Lang.of("xx"))
-        } finally {
-            java.util.Locale.setDefault(orig)
-        }
-        assertEquals(Lang.RU, Lang.of("ru"))
-        assertEquals(Lang.EN, Lang.of("en"))
+    fun `мова інтерфейсу завжди українська`() {
+        assertEquals(listOf(Lang.UK), Lang.entries)
+        assertEquals(Lang.UK, Lang.of(null))
+        assertEquals(Lang.UK, Lang.of("ru"))
+        assertEquals(Lang.UK, Lang.of("en"))
         assertEquals(Lang.UK, Lang.of("uk"))
     }
 
     @Test
-    fun `подстановки работают`() {
+    fun `підстановки працюють`() {
         assertEquals("Гравець 3", tr(Lang.UK, "player_n", 3))
-        assertEquals("Игрок 3", tr(Lang.RU, "player_n", 3))
-        assertEquals("Player 3", tr(Lang.EN, "player_n", 3))
     }
 
     @Test
-    fun `неизвестный ключ возвращает сам ключ, а не падает`() {
+    fun `невідомий ключ повертає сам ключ`() {
         assertEquals("no_such_key", tr(Lang.UK, "no_such_key"))
     }
 
     @Test
-    fun `победа города в украинском пишется Перемогло місто с кириллической і`() {
+    fun `перемога міста пишеться з кириличною і`() {
         val text = tr(Lang.UK, "win_red")
         assertEquals("Перемогло місто", text)
         assertTrue(text.contains('\u0456'))
-        org.junit.Assert.assertFalse(text.contains('i'))
+        assertFalse(text.contains('i'))
     }
 
     @Test
-    fun `украинские строки не содержат латинскую i вместо кириллической`() {
+    fun `українські рядки не містять латинську i замість кириличної`() {
         val ukStrings = STRINGS[Lang.UK]!!
         val cyrillicWithLatinI = Regex("([а-яА-ЯёЁіїєґІЇЄҐ]*[iI][а-яА-ЯёЁіїєґІЇЄҐ]+|[а-яА-ЯёЁіїєґІЇЄҐ]+[iI][а-яА-ЯёЁіїєґІЇЄҐ]*)")
         val errors = mutableListOf<String>()
@@ -85,6 +57,6 @@ class I18nTest {
                 errors += "$key: $value"
             }
         }
-        assertTrue("Найдены украинские слова с латинской i: $errors", errors.isEmpty())
+        assertTrue("Знайдено українські слова з латинською i: $errors", errors.isEmpty())
     }
 }

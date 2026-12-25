@@ -180,6 +180,31 @@ fun SetupScreen(vm: GameViewModel, onLangChange: (Lang) -> Unit) {
                 }
             }
             item {
+                SectionCard(t("fouls_title")) {
+                    CountRow(
+                        title = t("fouls_skip_setting"),
+                        value = setup.foulsToSkipSpeech,
+                        min = 0,
+                        max = (setup.foulsToKill - 1).coerceAtLeast(0),
+                        displayValue = if (setup.foulsToSkipSpeech == 0) t("off") else "${setup.foulsToSkipSpeech}",
+                    ) { v -> vm.updateSetup { it.copy(foulsToSkipSpeech = v) } }
+                    CountRow(
+                        title = t("fouls_kill_setting"),
+                        value = setup.foulsToKill,
+                        min = 1,
+                        max = 10,
+                        displayValue = "${setup.foulsToKill}",
+                    ) { v ->
+                        vm.updateSetup {
+                            it.copy(
+                                foulsToKill = v,
+                                foulsToSkipSpeech = it.foulsToSkipSpeech.coerceAtMost((v - 1).coerceAtLeast(0)),
+                            )
+                        }
+                    }
+                }
+            }
+            item {
                 SectionCard(t("timing")) {
                     TimeRow(t("speech_intro"), setup.introSpeechSeconds) { v ->
                         vm.updateSetup { it.copy(introSpeechSeconds = v) }
@@ -187,6 +212,20 @@ fun SetupScreen(vm: GameViewModel, onLangChange: (Lang) -> Unit) {
                     TimeRow(t("speech_day"), setup.daySpeechSeconds) { v ->
                         vm.updateSetup { it.copy(daySpeechSeconds = v) }
                     }
+                    TimeRow(
+                        t("night_mafia_time"),
+                        setup.mafiaNightSeconds,
+                        min = 10,
+                        max = 180,
+                        step = 10,
+                    ) { v -> vm.updateSetup { it.copy(mafiaNightSeconds = v) } }
+                    TimeRow(
+                        t("night_role_time"),
+                        setup.roleNightSeconds,
+                        min = 5,
+                        max = 60,
+                        step = 5,
+                    ) { v -> vm.updateSetup { it.copy(roleNightSeconds = v) } }
                 }
             }
             item {
@@ -330,7 +369,14 @@ private fun RoleToggle(title: String, hint: String, checked: Boolean, onChange: 
 }
 
 @Composable
-private fun TimeRow(title: String, seconds: Int, onChange: (Int) -> Unit) {
+private fun CountRow(
+    title: String,
+    value: Int,
+    min: Int,
+    max: Int,
+    displayValue: String = "$value",
+    onChange: (Int) -> Unit,
+) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -338,13 +384,40 @@ private fun TimeRow(title: String, seconds: Int, onChange: (Int) -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(title, color = Color(0xFFEDE7F2), modifier = Modifier.weight(1f))
-        StepBtn(false, t("time_less")) { if (seconds > 15) onChange(seconds - 15) }
+        StepBtn(false, t("foul_minus")) { if (value > min) onChange(value - 1) }
+        Text(
+            displayValue,
+            color = Gold,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 12.dp),
+        )
+        StepBtn(true, t("foul_plus")) { if (value < max) onChange(value + 1) }
+    }
+}
+
+@Composable
+private fun TimeRow(
+    title: String,
+    seconds: Int,
+    min: Int = 15,
+    max: Int = 180,
+    step: Int = 15,
+    onChange: (Int) -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, color = Color(0xFFEDE7F2), modifier = Modifier.weight(1f))
+        StepBtn(false, t("time_less")) { if (seconds - step >= min) onChange(seconds - step) }
         Text(
             t("seconds_short", seconds),
             color = Gold,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 12.dp),
         )
-        StepBtn(true, t("time_more")) { if (seconds < 180) onChange(seconds + 15) }
+        StepBtn(true, t("time_more")) { if (seconds + step <= max) onChange(seconds + step) }
     }
 }

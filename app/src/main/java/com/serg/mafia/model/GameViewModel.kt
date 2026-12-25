@@ -113,11 +113,22 @@ class GameViewModel(
 
     // ------------------------------------------------------------- речи
     private fun startSpeechRound(phase: Phase, base: GameState = s): GameState {
-        val fresh = base.copy(phase = phase, spokenIds = emptyList(), speakerId = null)
+        val fresh = base.copy(
+            phase = phase,
+            spokenIds = emptyList(),
+            autoSkippedIds = emptyList(),
+            speakerId = null,
+            lastSpeechQueue = emptyList(),
+            lastSpeechIndex = 0,
+            afterLastSpeech = null,
+            lastSpeechReturnPhase = null,
+            lastSpeechReturnSpeakerId = null,
+            lastSpeechSourcePhase = null,
+        )
         return nextSpeakerState(fresh)
     }
 
-    /** Ищет следующего говорящего, сжигая одноразовый пропуск речи за 2 фола. */
+    /** Ищет следующего говорящего, сжигая одноразовый пропуск речи за фолы. */
     private fun nextSpeakerState(state: GameState): GameState {
         var st = state
         while (true) {
@@ -129,11 +140,76 @@ class GameViewModel(
                         if (it.id == candidate.id) it.copy(speechSkipPending = false) else it
                     },
                     spokenIds = st.spokenIds + candidate.id,
+                    autoSkippedIds = st.autoSkippedIds + candidate.id,
                     log = st.log + LogEntry("log_skip_speech", listOf(candidate.name)),
                 )
                 continue
             }
             return st.copy(speakerId = candidate.id)
+        }
+    }
+
+    /** Возвращает к предыдущему живому говорящему в текущем круге, восстанавливая автопропуски. */
+    private fun stepBackInRound(state: GameState): GameState {
+        var st = state
+        val skipAt = st.setup.foulsToSkipSpeech
+        while (st.spokenIds.isNotEmpty()) {
+            val prevId = st.spokenIds.last()
+            val remaining = st.spokenIds.dropLast(1)
+            val prev = st.playerOrNull(prevId)
+            if (prevId in st.autoSkippedIds) {
+                val restoredPlayers = if (prev != null && prev.alive && skipAt > 0 && prev.fouls >= skipAt) {
+                    st.players.map { if (it.id == prevId) it.copy(speechSkipPending = true) else it }
+                } else st.players
+                st = st.copy(
+                    players = restoredPlayers,
+                    spokenIds = remaining,
+                    autoSkippedIds = st.autoSkippedIds - prevId,
+                )
+                continue
+            }
+            if (prev == null || !prev.alive) {
+                st = st.copy(spokenIds = remaining)
+                continue
+            }
+            return st.copy(spokenIds = remaining, speakerId = prevId)
+        }
+        return st.copy(speakerId = null)
+    }
+
+    /** К предыдущему шагу из фазы речей (или назад к знакомству / утру). */
+    fun speechBack() {
+        when (s.phase) {
+            Phase.INTRO_DAY -> {
+                val stepped = stepBackInRound(s)
+                s = if (stepped.speakerId != null) {
+                    stepped
+                } else {
+                    s.copy(
+                        phase = Phase.INTRO_NIGHT,
+                        introStepIndex = (s.introSteps.size - 1).coerceAtLeast(0),
+                        speakerId = null,
+                        spokenIds = emptyList(),
+                        autoSkippedIds = emptyList(),
+                    )
+                }
+            }
+            Phase.DAY -> {
+                val stepped = stepBackInRound(s)
+                s = if (stepped.speakerId != null) {
+                    stepped
+                } else {
+                    s.copy(
+                        phase = Phase.MORNING,
+                        dayNumber = (s.dayNumber - 1).coerceAtLeast(0),
+                        speakerId = null,
+                        spokenIds = emptyList(),
+                        autoSkippedIds = emptyList(),
+                    )
+                }
+            }
+            Phase.LAST_SPEECH -> lastSpeechBack()
+            else -> Unit
         }
     }
 
@@ -145,11 +221,16 @@ class GameViewModel(
         } else {
             st.copy(phase = Phase.VOTE, votes = st.candidates.associateWith { 0 })
         }
+        Phase.LAST_SPEECH -> st
         else -> st
     }
 
     /** Речь закончена — передаём слово дальше, а если круг закрыт, идём в следующую фазу. */
     fun finishSpeech() {
+        if (s.phase == Phase.LAST_SPEECH) {
+            finishLastSpeech()
+            return
+        }
         val speaker = s.speakerId
         var st = if (speaker != null) {
             nextSpeakerState(s.copy(spokenIds = s.spokenIds + speaker))
@@ -181,6 +262,12 @@ class GameViewModel(
             night = NightActions(mafiaMissed = plannedMiss),
             lastNight = NightOutcome(),
             firstNightMissDecided = plannedMiss,
+            lastSpeechQueue = emptyList(),
+            lastSpeechIndex = 0,
+            afterLastSpeech = null,
+            lastSpeechReturnPhase = null,
+            lastSpeechReturnSpeakerId = null,
+            lastSpeechSourcePhase = null,
             log = base.log + lines,
         )
     }
@@ -221,7 +308,44 @@ class GameViewModel(
     }
 
     fun nightBack() {
-        if (s.nightStepIndex > 0) s = s.copy(nightStepIndex = s.nightStepIndex - 1)
+        if (s.phase != Phase.NIGHT) return
+        if (s.nightStepIndex > 0) {
+            s = s.copy(nightStepIndex = s.nightStepIndex - 1)
+            return
+        }
+        if (s.nightNumber == 1) {
+            val base = s.copy(
+                phase = Phase.INTRO_DAY,
+                nightNumber = 0,
+                night = NightActions(),
+                firstNightMissDecided = false,
+            )
+            val stepped = stepBackInRound(base)
+            s = if (stepped.speakerId != null) stepped else base
+        } else if (s.nightNumber > 1) {
+            val votedId = s.lastVotedOutId
+            val restoredPlayers = if (votedId != null) {
+                s.players.map {
+                    if (it.id == votedId && it.deathReasonKey == "death_vote" && it.deathDay == s.dayNumber) {
+                        it.copy(alive = true, deathReasonKey = null, deathDay = 0)
+                    } else it
+                }
+            } else s.players
+            val base = s.copy(
+                players = restoredPlayers,
+                nightNumber = (s.nightNumber - 1).coerceAtLeast(0),
+                night = NightActions(),
+                firstNightMissDecided = false,
+                lastVotedOutId = null,
+                winner = null,
+            )
+            s = if (base.votes.isNotEmpty()) {
+                base.copy(phase = Phase.VOTE)
+            } else {
+                val stepped = stepBackInRound(base.copy(phase = Phase.DAY))
+                if (stepped.speakerId != null) stepped else base.copy(phase = Phase.DAY)
+            }
+        }
     }
 
     private fun resolveNight(): GameState {
@@ -290,18 +414,68 @@ class GameViewModel(
             ),
             log = s.log + lines,
         )
-        return withWinCheck(newState)
+        // Если ночью кто-то погиб — сначала показываем утро (и затем последние речи),
+        // даже если партия уже математически завершилась.
+        return if (killed.isNotEmpty()) {
+            val (_, winner) = checkWinState(newState)
+            newState.copy(winner = winner)
+        } else {
+            withWinCheck(newState)
+        }
+    }
+
+    /** Назад с экрана утра: возвращает в последний шаг ночи и оживляет ночных жертв. */
+    fun morningBack() {
+        if (s.phase != Phase.MORNING) return
+        val killedIds = s.lastNight.killed.toSet()
+        val restoredPlayers = s.players.map {
+            if (it.id in killedIds && it.deathReasonKey == "death_night" && it.deathDay == s.nightNumber) {
+                it.copy(alive = true, deathReasonKey = null, deathDay = 0)
+            } else it
+        }
+        val restored = s.copy(
+            players = restoredPlayers,
+            phase = Phase.NIGHT,
+            lastNight = NightOutcome(),
+            winner = null,
+        )
+        s = restored.copy(nightStepIndex = (restored.nightSteps.size - 1).coerceAtLeast(0))
     }
 
     // ------------------------------------------------------------- день
-    fun startDay() {
-        val base = s.copy(
-            dayNumber = s.dayNumber + 1,
+    private fun beginDay(base: GameState = s): GameState = startSpeechRound(
+        Phase.DAY,
+        base.copy(
+            dayNumber = base.dayNumber + 1,
             nominationsBy = emptyMap(),
             votes = emptyMap(),
-            log = s.log + LogEntry("log_day", listOf(s.dayNumber + 1)),
-        )
-        s = startSpeechRound(Phase.DAY, base)
+            lastVotedOutId = null,
+            log = base.log + LogEntry("log_day", listOf(base.dayNumber + 1)),
+        ),
+    )
+
+    fun startDay() {
+        if (s.phase == Phase.MORNING && s.lastNight.killed.isNotEmpty()) {
+            val (isOver, winner) = checkWinState(s)
+            s = s.copy(
+                phase = Phase.LAST_SPEECH,
+                lastSpeechQueue = s.lastNight.killed,
+                lastSpeechIndex = 0,
+                speakerId = s.lastNight.killed.first(),
+                afterLastSpeech = if (isOver) AfterLastSpeech.GAME_OVER else AfterLastSpeech.START_DAY,
+                lastSpeechSourcePhase = Phase.MORNING,
+                lastSpeechReturnPhase = null,
+                lastSpeechReturnSpeakerId = null,
+                winner = winner,
+            )
+            return
+        }
+        val (isOver, winner) = checkWinState(s)
+        if (isOver) {
+            s = enterGameOver(s, winner)
+            return
+        }
+        s = beginDay(s)
     }
 
     /** Записать, кого выставил игрок. Повторный вызов заменяет прежний выбор. */
@@ -342,60 +516,284 @@ class GameViewModel(
     // ------------------------------------------------------------- фолы
     fun addFoul(playerId: Int) {
         val p = s.player(playerId)
+        if (!p.alive) return
+        val origPhase = s.phase
+        val origSpeaker = s.speakerId
+        val skipAt = s.setup.foulsToSkipSpeech
+        val killAt = s.setup.foulsToKill.coerceAtLeast(1)
         val fouls = p.fouls + 1
         var updated = p.copy(fouls = fouls)
         val lines = ArrayList<LogEntry>()
+        val killedByFoul = fouls >= killAt
         when {
-            fouls == 1 -> lines += LogEntry("log_foul1", listOf(p.name))
-            fouls == 2 -> {
-                updated = updated.copy(speechSkipPending = true)
-                lines += LogEntry("log_foul2", listOf(p.name))
-            }
-            fouls >= 3 -> {
+            killedByFoul -> {
                 updated = updated.copy(
                     alive = false,
+                    speechSkipPending = false,
                     deathReasonKey = "death_fouls",
                     deathDay = s.dayNumber,
                 )
-                lines += LogEntry("log_foul3", listOf(p.name))
+                lines += LogEntry("log_foul_out", listOf(p.name, fouls))
             }
+            skipAt > 0 && fouls == skipAt -> {
+                updated = updated.copy(speechSkipPending = true)
+                lines += LogEntry("log_skip_speech_set", listOf(p.name, fouls))
+            }
+            else -> lines += LogEntry("log_foul_warn", listOf(p.name, fouls))
         }
         var st = s.copy(
             players = s.players.map { if (it.id == playerId) updated else it },
             log = s.log + lines,
         )
-        if (fouls >= 3) {
-            st = st.copy(
-                nominationsBy = st.nominationsBy.filterValues { it != playerId } - playerId,
-                votes = st.votes - playerId,
+        if (!killedByFoul) {
+            s = st
+            return
+        }
+
+        st = st.copy(
+            nominationsBy = st.nominationsBy.filterValues { it != playerId } - playerId,
+            votes = st.votes - playerId,
+        )
+        val (isOver, winner) = checkWinState(st)
+
+        if (origPhase == Phase.LAST_SPEECH) {
+            s = st.copy(
+                lastSpeechQueue = st.lastSpeechQueue + playerId,
+                afterLastSpeech = if (isOver) AfterLastSpeech.GAME_OVER else st.afterLastSpeech,
+                winner = if (isOver) winner else st.winner,
             )
-            if (st.speakerId == playerId) {
-                st = nextSpeakerState(st.copy(spokenIds = st.spokenIds + playerId))
-                if (st.speakerId == null) {
-                    st = advancePhaseAfterSpeeches(st)
+            return
+        }
+
+        if (origPhase == Phase.SETUP || origPhase == Phase.DEAL || origPhase == Phase.GAME_OVER) {
+            s = withWinCheck(st)
+            return
+        }
+
+        // Вычисляем, куда вернуться после последней речи выбывшего по фолам.
+        var afterPhase = AfterLastSpeech.RESUME_PHASE
+        var returnSpeakerId: Int? = origSpeaker
+        if (origPhase == Phase.DAY || origPhase == Phase.INTRO_DAY) {
+            if (origSpeaker == playerId) {
+                val stepped = nextSpeakerState(st.copy(spokenIds = st.spokenIds + playerId))
+                st = stepped.copy(speakerId = playerId)
+                if (stepped.speakerId == null) {
+                    afterPhase = if (origPhase == Phase.DAY && st.candidates.isNotEmpty()) {
+                        AfterLastSpeech.START_VOTE
+                    } else {
+                        AfterLastSpeech.BEGIN_NIGHT
+                    }
+                    returnSpeakerId = null
+                } else {
+                    returnSpeakerId = stepped.speakerId
                 }
             }
         }
-        s = withWinCheck(st)
+        if (isOver) {
+            afterPhase = AfterLastSpeech.GAME_OVER
+        }
+        s = st.copy(
+            phase = Phase.LAST_SPEECH,
+            lastSpeechQueue = listOf(playerId),
+            lastSpeechIndex = 0,
+            speakerId = playerId,
+            afterLastSpeech = afterPhase,
+            lastSpeechSourcePhase = origPhase,
+            lastSpeechReturnPhase = origPhase,
+            lastSpeechReturnSpeakerId = returnSpeakerId,
+            winner = if (isOver) winner else st.winner,
+        )
     }
 
     fun removeFoul(playerId: Int) {
         val p = s.player(playerId)
         if (p.fouls == 0) return
+        if (!p.alive && p.deathReasonKey != "death_fouls") return
+        val skipAt = s.setup.foulsToSkipSpeech
+        val killAt = s.setup.foulsToKill.coerceAtLeast(1)
         val fouls = p.fouls - 1
+        val revived = !p.alive && p.deathReasonKey == "death_fouls" && fouls < killAt
         val updated = p.copy(
             fouls = fouls,
-            speechSkipPending = if (fouls < 2) false else p.speechSkipPending,
-            alive = if (p.deathReasonKey == "death_fouls") true else p.alive,
-            deathReasonKey = if (p.deathReasonKey == "death_fouls") null else p.deathReasonKey,
+            speechSkipPending = if (skipAt <= 0 || fouls < skipAt) false else p.speechSkipPending,
+            alive = if (revived) true else p.alive,
+            deathReasonKey = if (revived) null else p.deathReasonKey,
+            deathDay = if (revived) 0 else p.deathDay,
         )
-        s = s.copy(
+        var st = s.copy(
             players = s.players.map { if (it.id == playerId) updated else it },
             log = s.log + LogEntry("log_foul_removed", listOf(p.name, fouls)),
         )
+        if (revived) {
+            val (isOver, winner) = checkWinState(st)
+            st = st.copy(winner = if (isOver) winner else null)
+            if (st.phase == Phase.LAST_SPEECH && playerId in st.lastSpeechQueue) {
+                val newQueue = st.lastSpeechQueue.filter { it != playerId }
+                if (newQueue.isEmpty()) {
+                    val rp = st.lastSpeechReturnPhase ?: Phase.DAY
+                    val restoreSpoken = if (rp == Phase.DAY || rp == Phase.INTRO_DAY) {
+                        st.spokenIds - playerId
+                    } else st.spokenIds
+                    val restoreSpeaker = if (rp == Phase.DAY || rp == Phase.INTRO_DAY) {
+                        if (playerId in st.spokenIds) playerId else st.lastSpeechReturnSpeakerId
+                    } else null
+                    st = st.copy(
+                        phase = rp,
+                        spokenIds = restoreSpoken,
+                        speakerId = restoreSpeaker,
+                        lastSpeechQueue = emptyList(),
+                        lastSpeechIndex = 0,
+                        afterLastSpeech = null,
+                        lastSpeechReturnPhase = null,
+                        lastSpeechReturnSpeakerId = null,
+                        lastSpeechSourcePhase = null,
+                    )
+                } else {
+                    val newIdx = st.lastSpeechIndex.coerceIn(0, newQueue.lastIndex)
+                    st = st.copy(
+                        lastSpeechQueue = newQueue,
+                        lastSpeechIndex = newIdx,
+                        speakerId = newQueue[newIdx],
+                        afterLastSpeech = if (isOver) AfterLastSpeech.GAME_OVER else st.afterLastSpeech,
+                    )
+                }
+            } else if (st.phase == Phase.GAME_OVER && !isOver && st.lastSpeechReturnPhase != null) {
+                val rp = st.lastSpeechReturnPhase
+                st = st.copy(
+                    phase = rp,
+                    speakerId = if (rp == Phase.DAY || rp == Phase.INTRO_DAY) playerId else null,
+                    spokenIds = if (rp == Phase.DAY || rp == Phase.INTRO_DAY) st.spokenIds - playerId else st.spokenIds,
+                )
+            }
+        }
+        s = st
+    }
+
+    // ------------------------------------------------------------- последние речи
+    fun finishLastSpeech() {
+        if (s.phase != Phase.LAST_SPEECH) return
+        val nextIdx = s.lastSpeechIndex + 1
+        if (nextIdx < s.lastSpeechQueue.size) {
+            s = s.copy(
+                lastSpeechIndex = nextIdx,
+                speakerId = s.lastSpeechQueue[nextIdx],
+            )
+            return
+        }
+        val cleared = s.copy(
+            lastSpeechQueue = emptyList(),
+            lastSpeechIndex = 0,
+            afterLastSpeech = null,
+            lastSpeechReturnPhase = null,
+            lastSpeechReturnSpeakerId = null,
+            lastSpeechSourcePhase = null,
+            speakerId = null,
+        )
+        s = when (s.afterLastSpeech) {
+            AfterLastSpeech.GAME_OVER -> enterGameOver(s, s.winner)
+            AfterLastSpeech.START_DAY -> beginDay(cleared)
+            AfterLastSpeech.START_VOTE -> cleared.copy(
+                phase = Phase.VOTE,
+                votes = cleared.candidates.associateWith { 0 },
+            )
+            AfterLastSpeech.BEGIN_NIGHT -> beginNight(cleared)
+            AfterLastSpeech.RESUME_PHASE -> {
+                val rp = s.lastSpeechReturnPhase ?: Phase.DAY
+                if (rp == Phase.DAY || rp == Phase.INTRO_DAY) {
+                    val retSpeaker = s.lastSpeechReturnSpeakerId?.takeIf { s.playerOrNull(it)?.alive == true }
+                    val base = cleared.copy(phase = rp, speakerId = retSpeaker)
+                    if (retSpeaker != null) base else nextSpeakerState(base)
+                } else {
+                    cleared.copy(phase = rp)
+                }
+            }
+            null -> beginNight(cleared)
+        }
+    }
+
+    fun lastSpeechBack() {
+        if (s.phase != Phase.LAST_SPEECH) return
+        if (s.lastSpeechIndex > 0) {
+            val prevIdx = s.lastSpeechIndex - 1
+            s = s.copy(
+                lastSpeechIndex = prevIdx,
+                speakerId = s.lastSpeechQueue[prevIdx],
+            )
+            return
+        }
+        when (s.lastSpeechSourcePhase) {
+            Phase.MORNING -> {
+                s = s.copy(
+                    phase = Phase.MORNING,
+                    lastSpeechQueue = emptyList(),
+                    lastSpeechIndex = 0,
+                    afterLastSpeech = null,
+                    lastSpeechReturnPhase = null,
+                    lastSpeechReturnSpeakerId = null,
+                    lastSpeechSourcePhase = null,
+                    speakerId = null,
+                )
+            }
+            Phase.VOTE -> {
+                val votedId = s.lastVotedOutId
+                val restoredPlayers = if (votedId != null) {
+                    s.players.map {
+                        if (it.id == votedId && it.deathReasonKey == "death_vote" && it.deathDay == s.dayNumber) {
+                            it.copy(alive = true, deathReasonKey = null, deathDay = 0)
+                        } else it
+                    }
+                } else s.players
+                s = s.copy(
+                    players = restoredPlayers,
+                    phase = Phase.VOTE,
+                    lastSpeechQueue = emptyList(),
+                    lastSpeechIndex = 0,
+                    afterLastSpeech = null,
+                    lastSpeechReturnPhase = null,
+                    lastSpeechReturnSpeakerId = null,
+                    lastSpeechSourcePhase = null,
+                    lastVotedOutId = null,
+                    speakerId = null,
+                    winner = null,
+                )
+            }
+            else -> {
+                val rp = s.lastSpeechReturnPhase ?: return
+                val retSpeaker = s.lastSpeechReturnSpeakerId?.takeIf { s.playerOrNull(it)?.alive == true }
+                s = s.copy(
+                    phase = rp,
+                    speakerId = if (rp == Phase.DAY || rp == Phase.INTRO_DAY) retSpeaker else null,
+                    lastSpeechQueue = emptyList(),
+                    lastSpeechIndex = 0,
+                    afterLastSpeech = null,
+                    lastSpeechReturnPhase = null,
+                    lastSpeechReturnSpeakerId = null,
+                    lastSpeechSourcePhase = null,
+                )
+            }
+        }
+    }
+
+    fun gameOverBack() {
+        if (s.phase != Phase.GAME_OVER) return
+        if (s.lastSpeechQueue.isNotEmpty()) {
+            val idx = s.lastSpeechQueue.lastIndex
+            s = s.copy(
+                phase = Phase.LAST_SPEECH,
+                lastSpeechIndex = idx,
+                speakerId = s.lastSpeechQueue[idx],
+            )
+        }
     }
 
     // ------------------------------------------------------------- голосование
+    fun voteBack() {
+        if (s.phase != Phase.VOTE) return
+        val base = s.copy(phase = Phase.DAY)
+        val stepped = stepBackInRound(base)
+        s = if (stepped.speakerId != null) stepped else base
+    }
+
     fun setVote(candidateId: Int, count: Int) {
         s = s.copy(votes = s.votes + (candidateId to count.coerceAtLeast(0)))
     }
@@ -420,17 +818,28 @@ class GameViewModel(
             },
             log = s.log + LogEntry("log_vote_out", listOf(p.name, p.role.titleKey)),
         )
-        val checked = withWinCheck(st)
-        s = if (checked.winner != null) checked else beginNight(checked)
+        val (isOver, winner) = checkWinState(st)
+        s = st.copy(
+            phase = Phase.LAST_SPEECH,
+            lastSpeechQueue = listOf(playerId),
+            lastSpeechIndex = 0,
+            speakerId = playerId,
+            afterLastSpeech = if (isOver) AfterLastSpeech.GAME_OVER else AfterLastSpeech.BEGIN_NIGHT,
+            lastSpeechSourcePhase = Phase.VOTE,
+            lastSpeechReturnPhase = Phase.VOTE,
+            lastSpeechReturnSpeakerId = null,
+            lastVotedOutId = playerId,
+            winner = winner,
+        )
     }
 
     fun skipVote() {
         val checked = withWinCheck(s.copy(log = s.log + LogEntry("log_vote_nobody")))
-        s = if (checked.winner != null) checked else beginNight(checked)
+        s = if (checked.phase == Phase.GAME_OVER) checked else beginNight(checked)
     }
 
     // ------------------------------------------------------------- победа
-    private fun withWinCheck(state: GameState): GameState {
+    private fun checkWinState(state: GameState): Pair<Boolean, Faction?> {
         val alive = state.players.filter { it.alive }
         val black = alive.count { it.role.isBlack }
         val maniac = alive.count { it.role == Role.MANIAC }
@@ -441,20 +850,26 @@ class GameViewModel(
             black > 0 && (if (maniac > 0) black > red + maniac else black >= red) -> Faction.BLACK
             else -> null
         }
-        return if (winner != null) {
-            state.copy(
-                phase = Phase.GAME_OVER,
-                winner = winner,
-                log = state.log + LogEntry(winnerKey(winner)),
-            )
-        } else if (alive.isEmpty()) {
-            state.copy(
-                phase = Phase.GAME_OVER,
-                winner = null,
-            )
+        val isOver = winner != null || alive.isEmpty()
+        return isOver to winner
+    }
+
+    private fun enterGameOver(state: GameState, winner: Faction?): GameState {
+        val log = if (winner != null && state.log.lastOrNull()?.key != winnerKey(winner)) {
+            state.log + LogEntry(winnerKey(winner))
         } else {
-            state
+            state.log
         }
+        return state.copy(
+            phase = Phase.GAME_OVER,
+            winner = winner,
+            log = log,
+        )
+    }
+
+    private fun withWinCheck(state: GameState): GameState {
+        val (isOver, winner) = checkWinState(state)
+        return if (isOver) enterGameOver(state, winner) else state
     }
 
     /** Прервать партию и вернуться к настройкам, сохранив стол (случайный «старт» — не приговор). */

@@ -49,6 +49,12 @@ data class Setup(
     val lang: String = defaultLang(),
     val introSpeechSeconds: Int = 30,
     val daySpeechSeconds: Int = 60,
+    val mafiaNightSeconds: Int = 60,
+    val roleNightSeconds: Int = 10,
+    /** Кількість фолів для пропуску найближчої промови (0 — вимкнено). */
+    val foulsToSkipSpeech: Int = 2,
+    /** Кількість фолів для вибування гравця. */
+    val foulsToKill: Int = 3,
 ) : java.io.Serializable {
     /** Классическая треть стола — то, что приложение предлагает по умолчанию. */
     val autoMafia: Int get() = Math.round(playerCount / 3f).toInt().coerceAtLeast(1)

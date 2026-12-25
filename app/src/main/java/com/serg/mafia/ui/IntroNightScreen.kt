@@ -1,8 +1,11 @@
 package com.serg.mafia.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -32,8 +35,14 @@ fun IntroNightScreen(vm: GameViewModel) {
         title = t("intro_title"),
         subtitle = t("intro_step", s.introStepIndex + 1, steps.size),
         bottom = {
-            BigButton(if (s.introStepIndex == steps.lastIndex) t("city_wakes") else t("next")) {
-                vm.introNext()
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (s.introStepIndex > 0) {
+                    GhostButton(t("back"), Modifier.weight(1f)) { vm.introBack() }
+                }
+                BigButton(
+                    if (s.introStepIndex == steps.lastIndex) t("city_wakes") else t("next"),
+                    Modifier.weight(2f),
+                ) { vm.introNext() }
             }
         },
     ) {

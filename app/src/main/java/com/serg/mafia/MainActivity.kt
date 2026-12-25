@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.MusicNote
@@ -52,11 +53,14 @@ import com.serg.mafia.model.Phase
 import com.serg.mafia.ui.CheatSheetDialog
 import com.serg.mafia.ui.DealScreen
 import com.serg.mafia.ui.EmptySpeechScreen
+import com.serg.mafia.ui.FoulDialog
 import com.serg.mafia.ui.GameOverScreen
 import androidx.compose.ui.graphics.Color
 import com.serg.mafia.ui.ErrorRed
 import com.serg.mafia.ui.Gold
 import com.serg.mafia.ui.Lang
+import com.serg.mafia.ui.LastSpeechScreen
+import com.serg.mafia.ui.LocalHeaderActions
 import com.serg.mafia.ui.LocalLang
 import com.serg.mafia.ui.IntroNightScreen
 import com.serg.mafia.ui.LocalMusic
@@ -136,6 +140,7 @@ private fun Root(vm: GameViewModel, onLangChange: (Lang) -> Unit) {
     val music = LocalMusic.current
     val s = vm.s
     var cheatOpen by remember { mutableStateOf(false) }
+    var foulOpen by remember { mutableStateOf(false) }
     var musicOpen by remember { mutableStateOf(false) }
     var exitOpen by remember { mutableStateOf(false) }
     var lastSfxKey by rememberSaveable { mutableStateOf<String?>(null) }
@@ -156,14 +161,21 @@ private fun Root(vm: GameViewModel, onLangChange: (Lang) -> Unit) {
     }
 
     // Обработка кнопки Назад: возврат на шаг назад в фазах или подтверждение выхода из партии
-    BackHandler(enabled = s.phase != Phase.SETUP || cheatOpen || musicOpen || exitOpen) {
+    BackHandler(enabled = s.phase != Phase.SETUP || cheatOpen || foulOpen || musicOpen || exitOpen) {
         when {
             cheatOpen -> cheatOpen = false
+            foulOpen -> foulOpen = false
             musicOpen -> musicOpen = false
             exitOpen -> exitOpen = false
             s.phase == Phase.DEAL && s.dealIndex > 0 -> vm.dealBack()
             s.phase == Phase.INTRO_NIGHT && s.introStepIndex > 0 -> vm.introBack()
-            s.phase == Phase.NIGHT && s.nightStepIndex > 0 -> vm.nightBack()
+            s.phase == Phase.INTRO_DAY -> vm.speechBack()
+            s.phase == Phase.NIGHT -> vm.nightBack()
+            s.phase == Phase.MORNING -> vm.morningBack()
+            s.phase == Phase.DAY -> vm.speechBack()
+            s.phase == Phase.VOTE -> vm.voteBack()
+            s.phase == Phase.LAST_SPEECH -> vm.lastSpeechBack()
+            s.phase == Phase.GAME_OVER && s.lastSpeechQueue.isNotEmpty() -> vm.gameOverBack()
             s.phase != Phase.SETUP -> exitOpen = true
         }
     }
@@ -192,56 +204,60 @@ private fun Root(vm: GameViewModel, onLangChange: (Lang) -> Unit) {
                     if (s.lastNight.killed.isEmpty()) music.sfx(Sfx.MORNING) else music.sfx(Sfx.SHOT)
                 }
             }
-            Phase.INTRO_DAY, Phase.DAY -> music.play(Track.DAY)
+            Phase.INTRO_DAY, Phase.DAY, Phase.LAST_SPEECH -> music.play(Track.DAY)
             Phase.VOTE -> music.play(Track.VOTE)
             Phase.GAME_OVER -> music.play(Track.DAY)
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
-        when (s.phase) {
-            Phase.SETUP -> SetupScreen(vm, onLangChange)
-            Phase.DEAL -> DealScreen(vm)
-            Phase.INTRO_NIGHT -> IntroNightScreen(vm)
-            Phase.INTRO_DAY -> if (s.speakerId != null) SpeechScreen(vm, intro = true) else EmptySpeechScreen(vm)
-            Phase.NIGHT -> NightScreen(vm)
-            Phase.MORNING -> MorningScreen(vm)
-            Phase.DAY -> if (s.speakerId != null) SpeechScreen(vm, intro = false) else EmptySpeechScreen(vm)
-            Phase.VOTE -> VoteScreen(vm)
-            Phase.GAME_OVER -> GameOverScreen(vm)
-        }
-
-        // Быстрый доступ ведущего: шпаргалка с ролями и настройки музыки.
-        Box(
-            Modifier
-                .align(Alignment.TopEnd)
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(top = 4.dp, end = 4.dp),
-        ) {
-            androidx.compose.foundation.layout.Row {
-                if (s.phase != Phase.SETUP) {
-                    HeaderIconButton(
-                        onClick = { exitOpen = true },
-                        icon = Icons.Filled.Home,
-                        text = t("to_setup"),
-                    )
-                }
-                if (s.phase != Phase.SETUP && s.phase != Phase.DEAL) {
-                    HeaderIconButton(
-                        onClick = { cheatOpen = true },
-                        icon = Icons.Filled.List,
-                        text = t("cheatsheet"),
-                    )
-                }
+    val headerActions: @Composable () -> Unit = {
+        // Быстрый доступ ведущего: домой / фолы / шпаргалка / музыка.
+        androidx.compose.foundation.layout.Row {
+            if (s.phase != Phase.SETUP) {
                 HeaderIconButton(
-                    onClick = { musicOpen = true },
-                    icon = Icons.Filled.MusicNote,
-                    text = t("music"),
+                    onClick = { exitOpen = true },
+                    icon = Icons.Filled.Home,
+                    text = t("to_setup"),
                 )
+            }
+            if (s.phase != Phase.SETUP && s.phase != Phase.DEAL) {
+                HeaderIconButton(
+                    onClick = { foulOpen = true },
+                    icon = Icons.Filled.Flag,
+                    text = t("fouls_title"),
+                )
+                HeaderIconButton(
+                    onClick = { cheatOpen = true },
+                    icon = Icons.Filled.List,
+                    text = t("cheatsheet"),
+                )
+            }
+            HeaderIconButton(
+                onClick = { musicOpen = true },
+                icon = Icons.Filled.MusicNote,
+                text = t("music"),
+            )
+        }
+    }
+
+    CompositionLocalProvider(LocalHeaderActions provides headerActions) {
+        Box(Modifier.fillMaxSize()) {
+            when (s.phase) {
+                Phase.SETUP -> SetupScreen(vm, onLangChange)
+                Phase.DEAL -> DealScreen(vm)
+                Phase.INTRO_NIGHT -> IntroNightScreen(vm)
+                Phase.INTRO_DAY -> if (s.speakerId != null) SpeechScreen(vm, intro = true) else EmptySpeechScreen(vm)
+                Phase.NIGHT -> NightScreen(vm)
+                Phase.MORNING -> MorningScreen(vm)
+                Phase.DAY -> if (s.speakerId != null) SpeechScreen(vm, intro = false) else EmptySpeechScreen(vm)
+                Phase.VOTE -> VoteScreen(vm)
+                Phase.LAST_SPEECH -> LastSpeechScreen(vm)
+                Phase.GAME_OVER -> GameOverScreen(vm)
             }
         }
     }
 
+    if (foulOpen) FoulDialog(vm) { foulOpen = false }
     if (cheatOpen) CheatSheetDialog(vm) { cheatOpen = false }
     if (musicOpen) MusicSettingsDialog { musicOpen = false }
     if (exitOpen) {

@@ -9,6 +9,16 @@ enum class Phase {
     MORNING,      // итог ночи
     DAY,          // речи и выставление на голосование
     VOTE,         // голосование
+    LAST_SPEECH,  // последняя речь выбывшего игрока
+    GAME_OVER,
+}
+
+/** Куда перейти после завершения очереди последних речей. */
+enum class AfterLastSpeech {
+    RESUME_PHASE,
+    START_DAY,
+    START_VOTE,
+    BEGIN_NIGHT,
     GAME_OVER,
 }
 
@@ -69,6 +79,8 @@ data class GameState(
     val introStepIndex: Int = 0,
     val speakerId: Int? = null,
     val spokenIds: List<Int> = emptyList(),
+    /** Игроки, пропустившие речь автоматически из-за фолов в текущем круге. */
+    val autoSkippedIds: List<Int> = emptyList(),
 
     val nightStepIndex: Int = 0,
     val night: NightActions = NightActions(),
@@ -78,6 +90,15 @@ data class GameState(
     /** кто выставил -> кого выставил; у каждого игрока свой записанный выбор */
     val nominationsBy: Map<Int, Int> = emptyMap(),
     val votes: Map<Int, Int> = emptyMap(),
+
+    /** Очередь последних речей умерших игроков. */
+    val lastSpeechQueue: List<Int> = emptyList(),
+    val lastSpeechIndex: Int = 0,
+    val afterLastSpeech: AfterLastSpeech? = null,
+    val lastSpeechReturnPhase: Phase? = null,
+    val lastSpeechReturnSpeakerId: Int? = null,
+    val lastSpeechSourcePhase: Phase? = null,
+    val lastVotedOutId: Int? = null,
 
     val log: List<LogEntry> = emptyList(),
     val winner: Faction? = null,
@@ -97,25 +118,26 @@ data class GameState(
 
     val aliveBlack: List<Player> get() = players.filter { it.alive && it.role.isBlack }
 
-    /** Шаги текущей ночи: порядок бабочка → мафия → дон → врач → комиссар → маньяк. */
+    /** Шаги текущей ночи: порядок бабочка → мафия → дон → врач → комиссар → маньяк.
+     *  Выбывшие роли, участвующие в партии, остаются шагом — ведущий видит заглушку. */
     val nightSteps: List<NightStep>
         get() {
             val steps = ArrayList<NightStep>(6)
-            if (aliveHolders(Role.BUTTERFLY).isNotEmpty()) {
+            if (holders(Role.BUTTERFLY).isNotEmpty()) {
                 steps += NightStep(
                     Role.BUTTERFLY,
                     "step_butterfly",
                     "step_butterfly_q",
                 )
             }
-            if (aliveBlack.isNotEmpty()) {
+            if (players.any { it.role.isBlack }) {
                 steps += NightStep(
                     Role.MAFIA,
                     "step_mafia",
                     "step_mafia_q",
                 )
             }
-            if (aliveHolders(Role.DON).isNotEmpty() && holders(Role.SHERIFF).isNotEmpty()) {
+            if (holders(Role.DON).isNotEmpty() && holders(Role.SHERIFF).isNotEmpty()) {
                 steps += NightStep(
                     Role.DON,
                     "step_don",
@@ -123,14 +145,14 @@ data class GameState(
                     revealSheriff = true,
                 )
             }
-            if (aliveHolders(Role.DOCTOR).isNotEmpty()) {
+            if (holders(Role.DOCTOR).isNotEmpty()) {
                 steps += NightStep(
                     Role.DOCTOR,
                     "step_doctor",
                     "step_doctor_q",
                 )
             }
-            if (aliveHolders(Role.SHERIFF).isNotEmpty()) {
+            if (holders(Role.SHERIFF).isNotEmpty()) {
                 steps += NightStep(
                     Role.SHERIFF,
                     "step_sheriff",
@@ -138,7 +160,7 @@ data class GameState(
                     revealFactions = true,
                 )
             }
-            if (aliveHolders(Role.MANIAC).isNotEmpty()) {
+            if (holders(Role.MANIAC).isNotEmpty()) {
                 steps += NightStep(
                     Role.MANIAC,
                     "step_maniac",

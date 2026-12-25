@@ -275,15 +275,15 @@ class GameLogicTest {
         // Залишаємо 1 чорного та 4 червоних (виводимо 2 чорних через DQ/голосування)
         vm.disqualifyPlayer(blacks[0].id)
         vm.disqualifyPlayer(blacks[1].id)
-        // Виставляємо останнього чорного на голосування на день 2 (після пропущених голосувань)
+        // Виставляємо останнього чорного на голосування на день 3 (після пропущених голосувань)
         var guard = 0
-        while (vm.s.phase != Phase.VOTE && guard++ < 10) {
+        while (vm.s.phase != Phase.VOTE && guard++ < 40) {
             if (vm.s.phase == Phase.DAY) {
                 val speaker = vm.s.speakerId!!
-                if (speaker != blacks[2].id && vm.s.nominationOf(speaker) == null) {
+                if (speaker != blacks[2].id && vm.s.nominatedBy(blacks[2].id) == null) {
                     vm.nominate(speaker, blacks[2].id)
                 }
-                vm.finishDaySpeeches()
+                vm.finishSpeech()
             } else if (vm.s.phase == Phase.NIGHT) {
                 vm.setMafiaMiss(true)
                 repeat(vm.s.nightSteps.size) { vm.nightNext() }

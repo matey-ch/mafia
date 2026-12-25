@@ -586,20 +586,12 @@ fun SpeechTimer(
             if (remaining == halfway && remaining > 10 && soundEnabled) {
                 music.countdownHalfway()
             }
+            if (remaining in 1..10 && soundEnabled) {
+                music.countdownTick(remaining)
+            }
             when {
-                remaining == 10 && !isShort -> {
-                    if (soundEnabled) music.countdownTick(10)
-                    music.vibrate(strong = false)
-                }
-                remaining == 9 && !isShort -> {
-                    if (soundEnabled) music.countdownTick(9)
-                }
-                remaining in 1..8 -> {
-                    if (soundEnabled) music.countdownTick(remaining)
-                    if (isShort && totalSeconds > 5 && remaining == 5) {
-                        music.vibrate(strong = false)
-                    }
-                }
+                remaining == 10 && !isShort -> music.vibrate(strong = false)
+                remaining == 5 && isShort && totalSeconds > 5 -> music.vibrate(strong = false)
             }
         }
         if (remaining == 0 && !fired) {

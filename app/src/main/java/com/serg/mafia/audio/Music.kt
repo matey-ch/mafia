@@ -333,14 +333,13 @@ class MusicController(context: Context) {
     private val pcmCache = HashMap<Int, ShortArray>()
 
     /**
-     * Варіант 2 (гучний):
-     * - 10 с: реалістичний металевий дзвіночок E6 (1318.51 Гц)
-     * - 9 с: тиша (дзвіночок дозвучує)
-     * - 8..1 с: спадна гамма мі-мажор (E5→E4), м'яке піано
-     * - 0 с: яскравий подвійний дзвінок «дінь-ДІНЬ!» (B5 → E6)
+     * Відлік таймера (гучний):
+     * - 10..1 с: спадна гамма мі-мажор (G#5 → E4), теплі чіткі біпи
+     * - 0 с: один яскравий настільний дзвінок E6 (1318.51 Гц)
+     * - половина часу (≥30 с): маленький низький біп B3 (246.94 Гц)
      */
     fun countdownTick(secondsLeft: Int) {
-        if (secondsLeft == 9 || secondsLeft !in 1..10) return
+        if (secondsLeft !in 1..10) return
         audioPool.execute {
             runCatching {
                 val pcm = synchronized(pcmCache) {
@@ -351,7 +350,19 @@ class MusicController(context: Context) {
         }
     }
 
-    /** Гучний фінальний подвійний настільний дзвінок на 0 секунд (B5 → E6), накладається поверх музики. */
+    /** Маленький низький біп на половині часу для таймерів 30 с і довших. */
+    fun countdownHalfway() {
+        audioPool.execute {
+            runCatching {
+                val pcm = synchronized(pcmCache) {
+                    pcmCache.getOrPut(HALFWAY_CACHE_KEY) { buildCountdownPcm(HALFWAY_CACHE_KEY) }
+                }
+                playPcm(pcm)
+            }.onFailure { CrashReporter.recordException(it) }
+        }
+    }
+
+    /** Один гучний яскравий настільний дзвінок на 0 секунд (E6), накладається поверх музики. */
     fun countdownZero() {
         audioPool.execute {
             runCatching {
@@ -444,21 +455,20 @@ class MusicController(context: Context) {
     }
 
     private fun buildCountdownPcm(sec: Int): ShortArray = when (sec) {
-        10 -> {
-            val buf = DoubleArray((SAMPLE_RATE * 1.62).toInt())
-            addSmallBell(buf, startSec = 0.0, baseFreq = 1318.51, durSec = 1.55, gain = 1.0)
-            toLoudPcm(buf, targetPeak = 0.97, drive = 1.45)
+        HALFWAY_CACHE_KEY -> {
+            val buf = DoubleArray((SAMPLE_RATE * 0.22).toInt())
+            addPianoScaleTone(buf, freqHz = 246.94, durSec = 0.20) // B3 — м'який низький біп
+            toLoudPcm(buf, targetPeak = 0.58, drive = 1.05)
         }
         0 -> {
-            val buf = DoubleArray((SAMPLE_RATE * 1.92).toInt())
-            addSmallBell(buf, startSec = 0.0, baseFreq = 987.77, durSec = 0.85, gain = 0.72)
-            addDeskBell(buf, startSec = 0.16, baseFreq = 1318.51, gain = 1.0)
+            val buf = DoubleArray((SAMPLE_RATE * 1.78).toInt())
+            addDeskBell(buf, startSec = 0.0, baseFreq = 1318.51, gain = 1.0) // E6 — один яскравий дзвінок
             toLoudPcm(buf, targetPeak = 0.99, drive = 1.5)
         }
-        in 1..8 -> {
-            val freq = SCALE_8_TO_1[8 - sec]
-            val buf = DoubleArray((SAMPLE_RATE * 0.48).toInt())
-            addPianoScaleTone(buf, freqHz = freq, durSec = 0.46)
+        in 1..10 -> {
+            val freq = SCALE_10_TO_1[10 - sec]
+            val buf = DoubleArray((SAMPLE_RATE * 0.42).toInt())
+            addPianoScaleTone(buf, freqHz = freq, durSec = 0.40)
             toLoudPcm(buf, targetPeak = if (sec <= 3) 0.90 else 0.78, drive = 1.15)
         }
         else -> ShortArray(0)
@@ -643,8 +653,11 @@ class MusicController(context: Context) {
         const val SEP = "‖"
         val AUDIO_EXT = setOf("mp3", "ogg", "m4a", "aac", "wav", "flac", "opus", "oga")
         const val SAMPLE_RATE = 44100
-        /** Спадна гамма мі-мажор для відліку 8→1 с: E5, D#5, C#5, B4, A4, G#4, F#4, E4. */
-        val SCALE_8_TO_1 = doubleArrayOf(
+        const val HALFWAY_CACHE_KEY = -1
+        /** Спадна гамма мі-мажор для відліку 10→1 с: G#5, F#5, E5, D#5, C#5, B4, A4, G#4, F#4, E4. */
+        val SCALE_10_TO_1 = doubleArrayOf(
+            830.61, // 10: G#5
+            739.99, // 9: F#5
             659.25, // 8: E5
             622.25, // 7: D#5
             554.37, // 6: C#5

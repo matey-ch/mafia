@@ -576,16 +576,23 @@ fun SpeechTimer(
 
     LaunchedEffect(running, key) {
         val isShort = totalSeconds <= 15
+        val halfway = if (totalSeconds >= 30) totalSeconds / 2 else -1
         var nextTickNanos = System.nanoTime() + 1_000_000_000L
         while (running && remaining > 0) {
             val waitMs = ((nextTickNanos - System.nanoTime()) / 1_000_000L).coerceAtLeast(0L)
             delay(waitMs)
             nextTickNanos += 1_000_000_000L
             remaining -= 1
+            if (remaining == halfway && remaining > 10 && soundEnabled) {
+                music.countdownHalfway()
+            }
             when {
                 remaining == 10 && !isShort -> {
                     if (soundEnabled) music.countdownTick(10)
                     music.vibrate(strong = false)
+                }
+                remaining == 9 && !isShort -> {
+                    if (soundEnabled) music.countdownTick(9)
                 }
                 remaining in 1..8 -> {
                     if (soundEnabled) music.countdownTick(remaining)

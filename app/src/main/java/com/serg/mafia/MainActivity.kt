@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -71,6 +72,7 @@ import com.serg.mafia.ui.MafiaTheme
 import com.serg.mafia.ui.MorningScreen
 import com.serg.mafia.ui.Muted
 import com.serg.mafia.ui.MusicSettingsDialog
+import com.serg.mafia.ui.TimersDialog
 import com.serg.mafia.ui.NightScreen
 import com.serg.mafia.ui.RaiseVoteScreen
 import com.serg.mafia.ui.RevoteSpeechScreen
@@ -144,6 +146,7 @@ private fun Root(vm: GameViewModel, onLangChange: (Lang) -> Unit) {
     var cheatOpen by remember { mutableStateOf(false) }
     var foulOpen by remember { mutableStateOf(false) }
     var musicOpen by remember { mutableStateOf(false) }
+    var timersOpen by remember { mutableStateOf(false) }
     var exitOpen by remember { mutableStateOf(false) }
     var lastSfxKey by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -161,11 +164,12 @@ private fun Root(vm: GameViewModel, onLangChange: (Lang) -> Unit) {
         }
     }
 
-    BackHandler(enabled = s.phase != Phase.SETUP || cheatOpen || foulOpen || musicOpen || exitOpen) {
+    BackHandler(enabled = s.phase != Phase.SETUP || cheatOpen || foulOpen || musicOpen || timersOpen || exitOpen) {
         when {
             cheatOpen -> cheatOpen = false
             foulOpen -> foulOpen = false
             musicOpen -> musicOpen = false
+            timersOpen -> timersOpen = false
             exitOpen -> exitOpen = false
             s.phase == Phase.DEAL && s.dealIndex > 0 -> vm.dealBack()
             s.phase == Phase.FIRST_NIGHT && s.firstNightStepIndex > 0 -> vm.firstNightBack()
@@ -229,6 +233,11 @@ private fun Root(vm: GameViewModel, onLangChange: (Lang) -> Unit) {
                     icon = Icons.AutoMirrored.Filled.List,
                     text = t("cheatsheet"),
                 )
+                HeaderIconButton(
+                    onClick = { timersOpen = true },
+                    icon = Icons.Filled.Timer,
+                    text = t("timers_btn"),
+                )
             }
             HeaderIconButton(
                 onClick = { musicOpen = true },
@@ -259,6 +268,7 @@ private fun Root(vm: GameViewModel, onLangChange: (Lang) -> Unit) {
 
     if (foulOpen) FoulDialog(vm) { foulOpen = false }
     if (cheatOpen) CheatSheetDialog(vm) { cheatOpen = false }
+    if (timersOpen) TimersDialog(vm) { timersOpen = false }
     if (musicOpen) MusicSettingsDialog { musicOpen = false }
     if (exitOpen) {
         AlertDialog(

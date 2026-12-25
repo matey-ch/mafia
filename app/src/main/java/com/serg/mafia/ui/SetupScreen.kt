@@ -494,7 +494,7 @@ private fun ConfigCountRow(
 
 /** Налаштування тривалості таймерів перед грою (узагальнені для мафії та інших активних ролей). */
 @Composable
-private fun TimersDialog(vm: GameViewModel, onDismiss: () -> Unit) {
+fun TimersDialog(vm: GameViewModel, onDismiss: () -> Unit) {
     val timers = vm.s.setup.timers
     WideDialog(
         title = t("timers_title"),

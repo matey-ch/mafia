@@ -453,10 +453,13 @@ class GameLogicTest {
         assertEquals(10, roleLines.size)
 
         vm.finishDeal(); vm.finishFirstNight()
-        vm.nominate(0, 1)
-        vm.nominate(2, 3)
+        val civ = vm.s.alivePlayers.filter { it.role == Role.CIVILIAN }
+        val nom1 = vm.s.alivePlayers.first { it.id != civ[0].id }
+        val nom2 = vm.s.alivePlayers.first { it.id != civ[1].id && it.id != nom1.id }
+        vm.nominate(nom1.id, civ[0].id)
+        vm.nominate(nom2.id, civ[1].id)
         vm.finishDaySpeeches()
-        vm.setVote(1, 6); vm.setVote(3, 4); vm.submitVote()
+        vm.setVote(civ[0].id, 6); vm.setVote(civ[1].id, 4); vm.submitVote()
         assertTrue(vm.s.log.any { it.key == "log_vote_tally" })
         vm.finishLastSpeech()
 

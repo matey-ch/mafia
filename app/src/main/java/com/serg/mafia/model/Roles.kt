@@ -71,6 +71,8 @@ data class TimerConfig(
     val mafiaTalkSeconds: Int = FiimRules.MAFIA_TALK_SECONDS,
     val otherRolesSeconds: Int = FiimRules.OTHER_ROLES_SECONDS,
     val bestMoveSeconds: Int = FiimRules.BEST_MOVE_SECONDS,
+    val daySoundEnabled: Boolean = true,
+    val nightSoundEnabled: Boolean = true,
 ) : java.io.Serializable {
     fun forFirstNight(step: FirstNightStep): Int = when (step) {
         FirstNightStep.MAFIA_INTRO -> mafiaTalkSeconds

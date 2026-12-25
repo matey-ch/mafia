@@ -61,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -324,6 +325,7 @@ fun PlayerRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = if (compact) 2.dp else 3.dp)
+            .alpha(if (dimmed || !player.alive) 0.45f else 1f)
             .then(
                 if (onClick != null) {
                     Modifier.selectable(selected = selected, role = SemanticsRole.RadioButton) { onClick() }
@@ -564,6 +566,7 @@ fun SpeechTimer(
     key: Any,
     autoStart: Boolean = false,
     compact: Boolean = false,
+    soundEnabled: Boolean = true,
     onFinished: () -> Unit = {},
 ) {
     val music = LocalMusic.current
@@ -581,11 +584,11 @@ fun SpeechTimer(
             remaining -= 1
             when {
                 remaining == 10 && !isShort -> {
-                    music.countdownTick(10)
+                    if (soundEnabled) music.countdownTick(10)
                     music.vibrate(strong = false)
                 }
                 remaining in 1..8 -> {
-                    music.countdownTick(remaining)
+                    if (soundEnabled) music.countdownTick(remaining)
                     if (isShort && totalSeconds > 5 && remaining == 5) {
                         music.vibrate(strong = false)
                     }
@@ -595,7 +598,7 @@ fun SpeechTimer(
         if (remaining == 0 && !fired) {
             fired = true
             running = false
-            music.countdownZero()
+            if (soundEnabled) music.countdownZero()
             music.vibrate(strong = true)
             onFinished()
         }

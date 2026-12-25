@@ -182,6 +182,7 @@ fun NightScreen(vm: GameViewModel) {
                 key = "night-${s.nightNumber}-${step.name}-$timerSec",
                 autoStart = step == NightStepRole.FREE_SEATING,
                 compact = true,
+                soundEnabled = s.setup.timers.nightSoundEnabled,
             )
             Spacer(Modifier.height(8.dp))
 
@@ -417,6 +418,7 @@ fun BestMoveScreen(vm: GameViewModel) {
                 key = "best-move-${victim.id}-$bmSeconds",
                 autoStart = false,
                 compact = true,
+                soundEnabled = s.setup.timers.daySoundEnabled,
             )
             Spacer(Modifier.height(10.dp))
             if (s.bestMovePicks.isNotEmpty()) {

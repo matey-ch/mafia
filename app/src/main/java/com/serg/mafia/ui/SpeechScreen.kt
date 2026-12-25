@@ -1,6 +1,7 @@
 package com.serg.mafia.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +12,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -182,6 +185,7 @@ fun SpeechScreen(vm: GameViewModel) {
                 SpeechTimer(
                     totalSeconds = seconds,
                     key = "${s.phase}-${s.dayNumber}-${speaker.id}-${s.currentSpeakerReduced}-$seconds",
+                    soundEnabled = s.setup.timers.daySoundEnabled,
                 )
             }
 
@@ -293,6 +297,7 @@ fun RevoteSpeechScreen(vm: GameViewModel) {
             SpeechTimer(
                 totalSeconds = s.setup.timers.revoteSpeechSeconds,
                 key = "revote-${s.dayNumber}-${s.previousTieSet.size}-${speaker.id}-${s.setup.timers.revoteSpeechSeconds}",
+                soundEnabled = s.setup.timers.daySoundEnabled,
             )
         }
     }
@@ -366,6 +371,7 @@ fun LastSpeechScreen(vm: GameViewModel) {
             SpeechTimer(
                 totalSeconds = s.setup.timers.lastSpeechSeconds,
                 key = "last-${s.dayNumber}-${s.nightNumber}-${player.id}-${s.setup.timers.lastSpeechSeconds}",
+                soundEnabled = s.setup.timers.daySoundEnabled,
             )
         }
     }
@@ -524,21 +530,25 @@ fun FoulDialog(vm: GameViewModel, onDismiss: () -> Unit) {
             }
         },
     ) {
-        LazyColumn(Modifier.heightIn(max = 460.dp)) {
+        LazyColumn(
+            Modifier.heightIn(max = 500.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
             items(shown, key = { it.id }) { p ->
+                val canRemoveFoul = p.fouls > 0 && (p.alive || p.deathReasonKey == "death_fouls")
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 2.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (p.alive) Surface2 else Surface2.copy(alpha = 0.45f))
-                        .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(Surface2.copy(alpha = if (p.alive) 1f else 0.45f))
+                        .padding(start = 10.dp, end = 5.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(
                             "${p.id + 1}. ${p.name}",
-                            color = if (p.alive) Color(0xFFEDE7F2) else Muted.copy(alpha = 0.65f),
+                            color = if (p.alive) Color(0xFFEDE7F2) else Muted.copy(alpha = 0.7f),
                             fontWeight = FontWeight.Medium,
                             fontSize = 13.sp,
                             maxLines = 1,
@@ -561,36 +571,60 @@ fun FoulDialog(vm: GameViewModel, onDismiss: () -> Unit) {
                                     else -> Gold
                                 },
                                 fontSize = 10.sp,
+                                lineHeight = 11.sp,
                                 maxLines = 1,
                             )
                         }
                     }
-                    if (p.fouls > 0 && p.alive) {
-                        IconButton(
-                            onClick = { vm.removeFoul(p.id) },
-                            modifier = Modifier.padding(0.dp),
+                    if (canRemoveFoul) {
+                        Box(
+                            Modifier
+                                .size(width = 30.dp, height = 28.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(Surface1)
+                                .clickable { vm.removeFoul(p.id) },
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Filled.Remove, contentDescription = t("foul_minus"), tint = Moon)
-                        }
-                    } else if (p.fouls > 0 && !p.alive && p.deathReasonKey == "death_fouls") {
-                        IconButton(onClick = { vm.removeFoul(p.id) }) {
-                            Icon(Icons.Filled.Remove, contentDescription = t("foul_minus"), tint = Moon)
+                            Icon(
+                                Icons.Filled.Remove,
+                                contentDescription = t("foul_minus"),
+                                tint = Moon,
+                                modifier = Modifier.size(16.dp),
+                            )
                         }
                     }
                     if (p.alive) {
-                        TextButton(
-                            onClick = {
-                                if (p.fouls + 1 >= FiimRules.FOULS_REMOVE) {
-                                    foulConfirmId = p.id
-                                } else {
-                                    vm.addFoul(p.id)
+                        Box(
+                            Modifier
+                                .height(28.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(Gold.copy(alpha = 0.16f))
+                                .clickable {
+                                    if (p.fouls + 1 >= FiimRules.FOULS_REMOVE) {
+                                        foulConfirmId = p.id
+                                    } else {
+                                        vm.addFoul(p.id)
+                                    }
                                 }
-                            },
+                                .padding(horizontal = 9.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Text("+1", color = Gold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("+1", color = Gold, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         }
-                        IconButton(onClick = { dqConfirmId = p.id }) {
-                            Icon(Icons.Filled.PersonOff, contentDescription = t("dq_player"), tint = ErrorRed)
+                        Box(
+                            Modifier
+                                .size(width = 30.dp, height = 28.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(ErrorRed.copy(alpha = 0.14f))
+                                .clickable { dqConfirmId = p.id },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Filled.PersonOff,
+                                contentDescription = t("dq_player"),
+                                tint = ErrorRed,
+                                modifier = Modifier.size(16.dp),
+                            )
                         }
                     }
                 }

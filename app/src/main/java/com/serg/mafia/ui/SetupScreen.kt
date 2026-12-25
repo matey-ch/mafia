@@ -29,6 +29,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -505,6 +507,24 @@ private fun TimersDialog(vm: GameViewModel, onDismiss: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             item {
+                TimerSoundToggleRow(
+                    label = t("timer_sound_day"),
+                    subtitle = t("timer_sound_vibrate_note"),
+                    checked = timers.daySoundEnabled,
+                ) {
+                    vm.updateTimers(timers.copy(daySoundEnabled = it))
+                }
+            }
+            item {
+                TimerSoundToggleRow(
+                    label = t("timer_sound_night"),
+                    subtitle = t("timer_sound_vibrate_note"),
+                    checked = timers.nightSoundEnabled,
+                ) {
+                    vm.updateTimers(timers.copy(nightSoundEnabled = it))
+                }
+            }
+            item {
                 TimerStepperRow(t("timer_mafia_talk"), timers.mafiaTalkSeconds) {
                     vm.updateTimers(timers.copy(mafiaTalkSeconds = it))
                 }
@@ -550,6 +570,40 @@ private fun TimersDialog(vm: GameViewModel, onDismiss: () -> Unit) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TimerSoundToggleRow(
+    label: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Surface2)
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label, color = Color(0xFFEDE7F2), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = Muted, fontSize = 11.sp)
+        }
+        Spacer(Modifier.width(8.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Ink,
+                checkedTrackColor = Gold,
+                uncheckedThumbColor = Muted,
+                uncheckedTrackColor = Surface1,
+            ),
+        )
     }
 }
 

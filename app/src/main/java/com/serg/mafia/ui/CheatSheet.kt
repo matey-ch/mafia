@@ -50,7 +50,7 @@ fun CheatSheetDialog(vm: GameViewModel, onDismiss: () -> Unit) {
 
     WideDialog(
         title = if (showLog) t("journal_title") else t("cheatsheet"),
-        subtitle = if (showLog) null else t("cheatsheet_hint"),
+        subtitle = if (showLog) null else "${t("alive_count", s.alivePlayers.size)} / ${s.players.size} · ${t("cheatsheet_hint")}",
         onDismiss = onDismiss,
         footer = {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

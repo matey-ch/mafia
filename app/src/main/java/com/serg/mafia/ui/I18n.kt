@@ -417,6 +417,9 @@ private val UK = mapOf(
     "timer_best_move" to "Найкращий хід",
     "timer_mafia_talk" to "Спілкування мафії (будь-яка ніч)",
     "timer_other_roles" to "Інші активні ролі (Дон, Шериф, …)",
+    "timer_sound_day" to "Звук таймерів вдень",
+    "timer_sound_night" to "Звук таймерів вночі",
+    "timer_sound_vibrate_note" to "Вібрація працює завжди",
     // некласичний режим і ролі
     "mode_classic" to "Класичний",
     "mode_nonclassic" to "Некласичний",

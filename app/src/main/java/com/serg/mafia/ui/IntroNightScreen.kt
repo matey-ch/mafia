@@ -130,6 +130,7 @@ fun IntroNightScreen(vm: GameViewModel) {
                 key = "first-night-${step.name}-${s.setup.timers.forFirstNight(step)}",
                 autoStart = step == FirstNightStep.FREE_SEATING,
                 compact = true,
+                soundEnabled = s.setup.timers.nightSoundEnabled,
             )
             Spacer(Modifier.height(12.dp))
 

@@ -73,6 +73,8 @@ class PrefsMafiaStore(context: Context) : MafiaStore {
             put("mafiaTalkSeconds", c.mafiaTalkSeconds)
             put("otherRolesSeconds", c.otherRolesSeconds)
             put("bestMoveSeconds", c.bestMoveSeconds)
+            put("daySoundEnabled", c.daySoundEnabled)
+            put("nightSoundEnabled", c.nightSoundEnabled)
         }.toString()
 
         fun decodeTimers(raw: String): TimerConfig {
@@ -98,6 +100,8 @@ class PrefsMafiaStore(context: Context) : MafiaStore {
                 mafiaTalkSeconds = mafiaTalk.coerceIn(5, 600),
                 otherRolesSeconds = otherRoles.coerceIn(5, 600),
                 bestMoveSeconds = o.optInt("bestMoveSeconds", d.bestMoveSeconds).coerceIn(5, 600),
+                daySoundEnabled = o.optBoolean("daySoundEnabled", d.daySoundEnabled),
+                nightSoundEnabled = o.optBoolean("nightSoundEnabled", d.nightSoundEnabled),
             )
         }
 

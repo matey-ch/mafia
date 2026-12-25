@@ -479,6 +479,20 @@ private val UK = mapOf(
     "nonclassic_no_points_badge" to "без балів",
     "city_lost_many" to "Цієї ночі загинули",
     "seating_title_any" to "Розсадка (1–%d)",
+    "day_start_title" to "З кого починати день",
+    "day_start_classic" to "З №1 + зсув",
+    "day_start_random_first" to "1-й день випадково",
+    "day_start_random_every" to "Щодня випадково",
+    "intro_active_q" to "Знайомство з активною роллю",
+    "intro_butterfly_red" to "Червоний метелик",
+    "intro_butterfly_black" to "Чорний метелик",
+    "intro_butterfly_mafia" to "Метелик-мафіозі",
+    "intro_don" to "Дон мафії",
+    "intro_doctor" to "Лікар",
+    "intro_avenger" to "Месник (маніяк)",
+    "badge_blocked_full" to "заблоковано",
+    "butterfly_promoted_night" to "Стала мафією",
+    "butterfly_promoted_night_hint" to "Усі мафії та Дон вибули — тепер метелик-мафіозі прокидається на стрільбі як мафія",
 )
 
 val STRINGS: Map<Lang, Map<String, String>> = mapOf(Lang.UK to UK)

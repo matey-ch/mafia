@@ -40,8 +40,14 @@ fun IntroNightScreen(vm: GameViewModel) {
     val step = steps.getOrNull(s.firstNightStepIndex) ?: return
 
     val actors = when (step) {
-        FirstNightStep.MAFIA_INTRO -> s.players.filter { it.role.isBlack }
+        FirstNightStep.BUTTERFLY_RED_MARK -> s.holders(Role.BUTTERFLY_RED)
+        FirstNightStep.BUTTERFLY_BLACK_MARK -> s.holders(Role.BUTTERFLY_BLACK)
+        FirstNightStep.BUTTERFLY_MAFIA_MARK -> s.holders(Role.BUTTERFLY_MAFIA)
+        FirstNightStep.MAFIA_INTRO -> s.players.filter { it.isActingMafia }
+        FirstNightStep.DON_MARK -> s.holders(Role.DON)
         FirstNightStep.SHERIFF_MARK -> s.holders(Role.SHERIFF)
+        FirstNightStep.DOCTOR_MARK -> s.holders(Role.DOCTOR)
+        FirstNightStep.AVENGER_MARK -> s.holders(Role.AVENGER)
         FirstNightStep.FREE_SEATING -> emptyList()
     }
 
@@ -64,18 +70,35 @@ fun IntroNightScreen(vm: GameViewModel) {
             StepIndicatorBar(
                 labels = steps.map {
                     when (it) {
+                        FirstNightStep.BUTTERFLY_RED_MARK -> t("step_label_bf_red")
+                        FirstNightStep.BUTTERFLY_BLACK_MARK -> t("step_label_bf_black")
+                        FirstNightStep.BUTTERFLY_MAFIA_MARK -> t("step_label_bf_mafia")
                         FirstNightStep.MAFIA_INTRO -> t("step_label_mafia_intro")
+                        FirstNightStep.DON_MARK -> t("step_label_don")
                         FirstNightStep.SHERIFF_MARK -> t("step_label_sheriff")
+                        FirstNightStep.DOCTOR_MARK -> t("step_label_doctor")
+                        FirstNightStep.AVENGER_MARK -> t("step_label_avenger")
                         FirstNightStep.FREE_SEATING -> t("step_label_seating")
                     }
                 },
                 activeIndex = s.firstNightStepIndex,
             )
             Spacer(Modifier.height(14.dp))
-            when (step) {
-                FirstNightStep.MAFIA_INTRO -> RolePortraitCard(Role.MAFIA, size = 96, showTitle = false)
-                FirstNightStep.SHERIFF_MARK -> RolePortraitCard(Role.SHERIFF, size = 96, showTitle = false)
-                FirstNightStep.FREE_SEATING -> Box(
+            val portraitRole = when (step) {
+                FirstNightStep.BUTTERFLY_RED_MARK -> Role.BUTTERFLY_RED
+                FirstNightStep.BUTTERFLY_BLACK_MARK -> Role.BUTTERFLY_BLACK
+                FirstNightStep.BUTTERFLY_MAFIA_MARK -> Role.BUTTERFLY_MAFIA
+                FirstNightStep.MAFIA_INTRO -> Role.MAFIA
+                FirstNightStep.DON_MARK -> Role.DON
+                FirstNightStep.SHERIFF_MARK -> Role.SHERIFF
+                FirstNightStep.DOCTOR_MARK -> Role.DOCTOR
+                FirstNightStep.AVENGER_MARK -> Role.AVENGER
+                FirstNightStep.FREE_SEATING -> null
+            }
+            if (portraitRole != null) {
+                RolePortraitCard(portraitRole, size = 96, showTitle = false)
+            } else {
+                Box(
                     Modifier
                         .size(96.dp)
                         .clip(RoundedCornerShape(20.dp))

@@ -791,4 +791,94 @@ class GameLogicTest {
         assertEquals(1, stats[0].nonClassicGames)
         assertEquals(100, stats[0].winRatePercent)
     }
+
+    @Test
+    fun `у ніч знайомства некласики прокидаються всі активні ролі, а метелики окремо від мафії`() {
+        val vm = GameViewModel()
+        vm.updateSetup {
+            it.copy(
+                nonClassic = true,
+                totalPlayers = 10,
+                mafiaCount = 1,
+                hasSheriff = true,
+                hasDoctor = true,
+                hasAvenger = true,
+                hasButterflyRed = true,
+                hasButterflyBlack = true,
+                hasButterflyMafia = true,
+            )
+        }
+        vm.startDeal()
+        vm.finishDeal()
+        assertEquals(
+            listOf(
+                com.serg.mafia.model.FirstNightStep.BUTTERFLY_RED_MARK,
+                com.serg.mafia.model.FirstNightStep.BUTTERFLY_BLACK_MARK,
+                com.serg.mafia.model.FirstNightStep.BUTTERFLY_MAFIA_MARK,
+                com.serg.mafia.model.FirstNightStep.MAFIA_INTRO,
+                com.serg.mafia.model.FirstNightStep.DON_MARK,
+                com.serg.mafia.model.FirstNightStep.SHERIFF_MARK,
+                com.serg.mafia.model.FirstNightStep.DOCTOR_MARK,
+                com.serg.mafia.model.FirstNightStep.AVENGER_MARK,
+                com.serg.mafia.model.FirstNightStep.FREE_SEATING,
+            ),
+            vm.s.firstNightSteps,
+        )
+        // Чорний метелик і непромотований метелик-мафіозі НЕ належать до діючої мафії!
+        assertEquals(2, vm.s.players.count { it.isActingMafia }) // лише Дон + 1 Мафія
+    }
+
+    @Test
+    fun `випадковий перший мовець 1-го дня зсувається на наступний день`() {
+        val vm = GameViewModel()
+        vm.updateSetup {
+            it.copy(
+                nonClassic = true,
+                totalPlayers = 8,
+                mafiaCount = 1,
+                dayStartOrder = com.serg.mafia.model.DayStartOrder.RANDOM_FIRST_THEN_SHIFT,
+            )
+        }
+        vm.startDeal()
+        vm.finishDeal()
+        vm.finishFirstNight()
+        val day1First = vm.s.lastDayFirstSpeakerId!!
+        vm.finishDaySpeeches()
+        vm.setMafiaMiss(true)
+        repeat(vm.s.nightSteps.size) { vm.nightNext() }
+        vm.startDay()
+        val expectedDay2 = (day1First + 1) % vm.s.players.size
+        assertEquals(expectedDay2, vm.s.lastDayFirstSpeakerId)
+    }
+
+    @Test
+    fun `лічильник ночей без вибувань скидається при голосуванні та фолах`() {
+        val vm = game()
+        vm.finishDeal(); vm.finishFirstNight(); vm.finishDaySpeeches()
+
+        // Ніч 2: промах → 1
+        vm.setMafiaMiss(true); repeat(vm.s.nightSteps.size) { vm.nightNext() }
+        assertEquals(1, vm.s.idleNightCount)
+        vm.startDay()
+
+        // Голосування на 2-му дні вибиває мирного → скидає до 0!
+        val civ = vm.s.alivePlayers.first { it.role == Role.CIVILIAN }
+        val voter = vm.s.alivePlayers.first { it.id != civ.id }
+        vm.nominate(voter.id, civ.id)
+        vm.finishDaySpeeches()
+        vm.setVote(civ.id, vm.s.alivePlayers.size)
+        vm.submitVote()
+        assertEquals(0, vm.s.idleNightCount)
+        vm.finishLastSpeech()
+
+        // Ніч 3: промах → знову 1 (не 2)
+        vm.setMafiaMiss(true); repeat(vm.s.nightSteps.size) { vm.nightNext() }
+        assertEquals(1, vm.s.idleNightCount)
+        vm.startDay()
+
+        // Вилучення 4-м фолом → скидає до 0!
+        val victim = vm.s.alivePlayers.first { it.role == Role.CIVILIAN }
+        repeat(4) { vm.addFoul(victim.id) }
+        assertEquals(0, vm.s.idleNightCount)
+    }
 }

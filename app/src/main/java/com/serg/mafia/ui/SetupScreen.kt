@@ -152,18 +152,18 @@ fun SetupScreen(vm: GameViewModel) {
                                 vm.updateSetup { it.copy(hasSheriff = on) }
                             }
                             // Лікар (0..1)
-                            ToggleRoleRow(t("role_doctor"), null, setup.hasDoctor, RedTeamLight) { on ->
+                            ToggleRoleRow(t("role_doctor"), t("hint_doctor"), setup.hasDoctor, RedTeamLight) { on ->
                                 vm.updateSetup { it.copy(hasDoctor = on) }
                             }
                             // Месник / маніяк (0..1)
                             ToggleRoleRow(t("role_avenger"), t("hint_avenger"), setup.hasAvenger, RedTeamLight) { on ->
                                 vm.updateSetup { it.copy(hasAvenger = on) }
                             }
-                            // Три метелики (кожен 0..1)
-                            ToggleRoleRow(t("role_butterfly_red"), null, setup.hasButterflyRed, RedTeamLight) { on ->
+                            // Три метелики (кожен 0..1) з поясненнями
+                            ToggleRoleRow(t("role_butterfly_red"), t("hint_butterfly_red"), setup.hasButterflyRed, RedTeamLight) { on ->
                                 vm.updateSetup { it.copy(hasButterflyRed = on) }
                             }
-                            ToggleRoleRow(t("role_butterfly_black"), null, setup.hasButterflyBlack, BlackTeam) { on ->
+                            ToggleRoleRow(t("role_butterfly_black"), t("hint_butterfly_black"), setup.hasButterflyBlack, BlackTeam) { on ->
                                 vm.updateSetup { it.copy(hasButterflyBlack = on) }
                             }
                             ToggleRoleRow(t("role_butterfly_mafia"), t("hint_butterfly_mafia"), setup.hasButterflyMafia, BlackTeam) { on ->
@@ -179,6 +179,39 @@ fun SetupScreen(vm: GameViewModel) {
                                 valueColor = RedTeamLight,
                             ) { nextCiv ->
                                 vm.updateSetup { it.copy(totalPlayers = it.fixedNonCivCount + nextCiv) }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            // Порядок першого мовця дня
+                            Text(t("day_start_title"), color = Moon, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Surface2)
+                                    .padding(3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                com.serg.mafia.model.DayStartOrder.entries.forEach { order ->
+                                    val active = setup.dayStartOrder == order
+                                    Box(
+                                        Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (active) Gold else Color.Transparent)
+                                            .clickable { vm.updateSetup { it.copy(dayStartOrder = order) } }
+                                            .padding(vertical = 7.dp, horizontal = 4.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            t(order.titleKey),
+                                            color = if (active) Ink else Muted,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                            maxLines = 2,
+                                        )
+                                    }
+                                }
                             }
                             Spacer(Modifier.height(2.dp))
                             Text(t("nonclassic_no_points_note"), color = Muted, fontSize = 11.sp)

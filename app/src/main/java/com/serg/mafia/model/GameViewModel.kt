@@ -328,17 +328,38 @@ class GameViewModel(
     }
 
     // ------------------------------------------------------------- день і промови
-    /** Обчислює першого живого мовця за правилом §4.3.2. */
-    private fun findDayFirstSpeaker(players: List<Player>, nextDay: Int, prevFirstId: Int?): Int? {
-        if (players.isEmpty()) return null
-        val start = if (nextDay <= 1 || prevFirstId == null) 0 else (prevFirstId + 1) % players.size
-        val ordered = players.drop(start) + players.take(start)
-        return ordered.firstOrNull { it.alive }?.id
+    /** Обчислює першого живого мовця (§4.3.2 або випадковий режим для некласики). */
+    private fun findDayFirstSpeaker(
+        setup: Setup,
+        players: List<Player>,
+        nextDay: Int,
+        prevFirstId: Int?,
+    ): Int? {
+        val alive = players.filter { it.alive }
+        if (alive.isEmpty()) return null
+        val order = if (setup.nonClassic) setup.dayStartOrder else DayStartOrder.CLASSIC_SHIFT
+        return when (order) {
+            DayStartOrder.RANDOM_EVERY_DAY -> alive.random().id
+            DayStartOrder.RANDOM_FIRST_THEN_SHIFT -> {
+                if (nextDay <= 1 || prevFirstId == null) {
+                    alive.random().id
+                } else {
+                    val start = (prevFirstId + 1) % players.size
+                    val ordered = players.drop(start) + players.take(start)
+                    ordered.firstOrNull { it.alive }?.id
+                }
+            }
+            DayStartOrder.CLASSIC_SHIFT -> {
+                val start = if (nextDay <= 1 || prevFirstId == null) 0 else (prevFirstId + 1) % players.size
+                val ordered = players.drop(start) + players.take(start)
+                ordered.firstOrNull { it.alive }?.id
+            }
+        }
     }
 
     private fun beginDay(base: GameState = s): GameState {
         val nextDay = base.dayNumber + 1
-        val firstSpeakerId = findDayFirstSpeaker(base.players, nextDay, base.lastDayFirstSpeakerId)
+        val firstSpeakerId = findDayFirstSpeaker(base.setup, base.players, nextDay, base.lastDayFirstSpeakerId)
         val fresh = base.copy(
             phase = Phase.DAY,
             dayNumber = nextDay,

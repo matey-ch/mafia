@@ -59,10 +59,13 @@ fun NightScreen(vm: GameViewModel) {
     val action = s.night.actionFor(step)
     val selected = action.targetId
 
+    val actorPromoted = step == NightStepRole.BUTTERFLY_MAFIA &&
+        s.alivePlayers.any { it.role == Role.BUTTERFLY_MAFIA && it.promotedToMafia }
+
     val actorDead = when (step) {
         NightStepRole.BUTTERFLY_RED -> s.aliveHolders(Role.BUTTERFLY_RED).isEmpty()
         NightStepRole.BUTTERFLY_BLACK -> s.aliveHolders(Role.BUTTERFLY_BLACK).isEmpty()
-        NightStepRole.BUTTERFLY_MAFIA -> s.alivePlayers.none { it.role == Role.BUTTERFLY_MAFIA && !it.promotedToMafia }
+        NightStepRole.BUTTERFLY_MAFIA -> s.aliveHolders(Role.BUTTERFLY_MAFIA).isEmpty()
         NightStepRole.MAFIA_SHOOT -> s.aliveBlack.isEmpty()
         NightStepRole.DON_CHECK -> s.aliveHolders(Role.DON).isEmpty()
         NightStepRole.SHERIFF_CHECK -> s.aliveHolders(Role.SHERIFF).isEmpty()
@@ -71,10 +74,10 @@ fun NightScreen(vm: GameViewModel) {
         NightStepRole.FREE_SEATING -> false
     }
 
-    val actorBlocked = !actorDead && s.isStepBlocked(step)
+    val actorBlocked = !actorDead && !actorPromoted && s.isStepBlocked(step)
     val (_, effectiveBlocked) = s.computeButterflyBlocks()
 
-    val hasChoice = step == NightStepRole.FREE_SEATING || actorDead || actorBlocked || action.hasChoice
+    val hasChoice = step == NightStepRole.FREE_SEATING || actorDead || actorPromoted || actorBlocked || action.hasChoice
 
     val portraitRole = when (step) {
         NightStepRole.BUTTERFLY_RED -> Role.BUTTERFLY_RED
@@ -90,7 +93,7 @@ fun NightScreen(vm: GameViewModel) {
 
     val nextLabel = when {
         step == NightStepRole.FREE_SEATING -> t("night_to_morning")
-        actorDead || actorBlocked -> t("next")
+        actorDead || actorPromoted || actorBlocked -> t("next")
         !hasChoice -> t("night_choose_first")
         step == NightStepRole.MAFIA_SHOOT && action.skipped -> t("night_miss_next")
         action.skipped -> t("night_overslept_next")
@@ -199,6 +202,8 @@ fun NightScreen(vm: GameViewModel) {
                         textAlign = TextAlign.Center,
                     )
                 }
+            } else if (actorPromoted) {
+                PromotedButterflyPlaceholder(Modifier.fillMaxWidth().height(260.dp))
             } else if (actorDead) {
                 DeadRolePlaceholder(Modifier.fillMaxWidth().height(260.dp))
             } else if (actorBlocked) {
@@ -225,10 +230,18 @@ fun NightScreen(vm: GameViewModel) {
 
                 // Показуємо роль ТІЛЬКИ біля того, хто прокидається,
                 // і результат перевірки ТІЛЬКИ біля вибраного гравця.
+                // Заблоковані метеликом мафії виділяються рожевим з підписом «роль · заблоковано».
+                val blockedPink = Color(0xFFD97C9B)
+                val blockedTextPink = Color(0xFFFFB5CC)
                 SeatPickerGrid(
                     players = s.players,
                     isSelected = { it.id == selected },
                     isEnabled = { it.alive },
+                    tintFor = { p ->
+                        if (step == NightStepRole.MAFIA_SHOOT && p.alive && p.isActingMafia && p.id in effectiveBlocked) {
+                            blockedPink
+                        } else null
+                    },
                     accentColor = when (step) {
                         NightStepRole.MAFIA_SHOOT, NightStepRole.AVENGER_KILL -> ErrorRed
                         NightStepRole.DOCTOR_HEAL -> ManiacTeam
@@ -245,12 +258,12 @@ fun NightScreen(vm: GameViewModel) {
                                 t(factionKey(p.role.checksAs)) to factionColor(p.role.checksAs)
                             }
                             step == NightStepRole.MAFIA_SHOOT && p.isActingMafia -> {
-                                val label = when {
-                                    p.id in effectiveBlocked -> t("badge_blocked")
-                                    p.promotedToMafia -> t("badge_promoted_mafia")
-                                    else -> t(p.role.titleKey)
+                                val roleLabel = if (p.promotedToMafia) t("badge_promoted_mafia") else t(p.role.titleKey)
+                                if (p.id in effectiveBlocked) {
+                                    "$roleLabel · ${t("badge_blocked_full")}" to blockedTextPink
+                                } else {
+                                    roleLabel to BlackTeam
                                 }
-                                label to (if (p.id in effectiveBlocked) Color(0xFFF08CA8) else BlackTeam)
                             }
                             step == NightStepRole.BUTTERFLY_RED && p.role == Role.BUTTERFLY_RED ->
                                 t(Role.BUTTERFLY_RED.titleKey) to RedTeamLight
@@ -274,6 +287,34 @@ fun NightScreen(vm: GameViewModel) {
                     },
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun PromotedButterflyPlaceholder(modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(0xFF281F38))
+            .border(1.5.dp, BlackTeam, RoundedCornerShape(18.dp))
+            .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                t("butterfly_promoted_night"),
+                color = Gold,
+                style = MaterialTheme.typography.titleLarge,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                t("butterfly_promoted_night_hint"),
+                color = Color(0xFFD6CEE8),
+                fontSize = 13.sp,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }

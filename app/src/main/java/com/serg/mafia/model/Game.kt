@@ -16,8 +16,14 @@ enum class Phase {
 }
 
 enum class FirstNightStep(val titleKey: String, val promptKey: String, val timerSeconds: Int) {
+    BUTTERFLY_RED_MARK("intro_butterfly_red", "intro_active_q", FiimRules.OTHER_ROLES_SECONDS),
+    BUTTERFLY_BLACK_MARK("intro_butterfly_black", "intro_active_q", FiimRules.OTHER_ROLES_SECONDS),
+    BUTTERFLY_MAFIA_MARK("intro_butterfly_mafia", "intro_active_q", FiimRules.OTHER_ROLES_SECONDS),
     MAFIA_INTRO("intro_mafia", "intro_mafia_q", FiimRules.MAFIA_TALK_SECONDS),
+    DON_MARK("intro_don", "intro_active_q", FiimRules.OTHER_ROLES_SECONDS),
     SHERIFF_MARK("intro_sheriff", "intro_sheriff_q", FiimRules.OTHER_ROLES_SECONDS),
+    DOCTOR_MARK("intro_doctor", "intro_active_q", FiimRules.OTHER_ROLES_SECONDS),
+    AVENGER_MARK("intro_avenger", "intro_active_q", FiimRules.OTHER_ROLES_SECONDS),
     FREE_SEATING("free_seating_title", "free_seating_q", FiimRules.FREE_SEATING_SECONDS),
 }
 
@@ -212,14 +218,24 @@ data class GameState(
     fun aliveHolders(role: Role): List<Player> = players.filter { it.role == role && it.alive }
 
     val firstNightSteps: List<FirstNightStep>
-        get() = if (setup.nonClassic) {
+        get() = if (!setup.nonClassic) {
+            listOf(
+                FirstNightStep.MAFIA_INTRO,
+                FirstNightStep.SHERIFF_MARK,
+                FirstNightStep.FREE_SEATING,
+            )
+        } else {
             buildList {
+                if (players.any { it.role == Role.BUTTERFLY_RED }) add(FirstNightStep.BUTTERFLY_RED_MARK)
+                if (players.any { it.role == Role.BUTTERFLY_BLACK }) add(FirstNightStep.BUTTERFLY_BLACK_MARK)
+                if (players.any { it.role == Role.BUTTERFLY_MAFIA }) add(FirstNightStep.BUTTERFLY_MAFIA_MARK)
                 add(FirstNightStep.MAFIA_INTRO)
+                if (players.any { it.role == Role.DON }) add(FirstNightStep.DON_MARK)
                 if (players.any { it.role == Role.SHERIFF }) add(FirstNightStep.SHERIFF_MARK)
+                if (players.any { it.role == Role.DOCTOR }) add(FirstNightStep.DOCTOR_MARK)
+                if (players.any { it.role == Role.AVENGER }) add(FirstNightStep.AVENGER_MARK)
                 add(FirstNightStep.FREE_SEATING)
             }
-        } else {
-            FirstNightStep.entries
         }
 
     val nightSteps: List<NightStepRole>

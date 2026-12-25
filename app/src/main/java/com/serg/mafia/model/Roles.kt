@@ -53,6 +53,13 @@ object FiimRules {
     const val BEST_MOVE_MAX_PICKS = 3
 }
 
+/** Режим вибору першого мовця дня (в класичному режимі завжди CLASSIC_SHIFT). */
+enum class DayStartOrder(val titleKey: String) {
+    CLASSIC_SHIFT("day_start_classic"),
+    RANDOM_FIRST_THEN_SHIFT("day_start_random_first"),
+    RANDOM_EVERY_DAY("day_start_random_every"),
+}
+
 /** Налаштування тривалості таймерів (узагальнені для мафії та інших активних ролей). */
 data class TimerConfig(
     val day1SpeechSeconds: Int = FiimRules.DAY_SPEECH_SECONDS,
@@ -67,8 +74,8 @@ data class TimerConfig(
 ) : java.io.Serializable {
     fun forFirstNight(step: FirstNightStep): Int = when (step) {
         FirstNightStep.MAFIA_INTRO -> mafiaTalkSeconds
-        FirstNightStep.SHERIFF_MARK -> otherRolesSeconds
         FirstNightStep.FREE_SEATING -> freeSeatingSeconds
+        else -> otherRolesSeconds
     }
 
     fun forNight(step: NightStepRole): Int = when (step) {
@@ -84,6 +91,7 @@ data class Setup(
     val lang: String = defaultLang(),
     val timers: TimerConfig = TimerConfig(),
     val nonClassic: Boolean = false,
+    val dayStartOrder: DayStartOrder = DayStartOrder.CLASSIC_SHIFT,
     val totalPlayers: Int = FiimRules.PLAYER_COUNT,
     val mafiaCount: Int = 2,
     val hasSheriff: Boolean = true,

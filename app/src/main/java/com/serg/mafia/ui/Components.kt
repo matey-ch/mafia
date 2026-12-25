@@ -450,6 +450,7 @@ fun SeatPickerGrid(
     modifier: Modifier = Modifier,
     isSelected: (Player) -> Boolean = { false },
     isEnabled: (Player) -> Boolean = { true },
+    tintFor: (Player) -> Color? = { null },
     badgeFor: @Composable (Player) -> Pair<String, Color>? = { null },
     accentColor: Color = Gold,
     onSelect: (Int) -> Unit,
@@ -466,14 +467,17 @@ fun SeatPickerGrid(
                 pair.forEach { p ->
                     val selected = isSelected(p)
                     val enabled = isEnabled(p)
+                    val customTint = tintFor(p)
                     val badge = badgeFor(p)
                     val bg = when {
                         selected -> accentColor.copy(alpha = 0.22f)
+                        customTint != null -> customTint.copy(alpha = 0.22f)
                         !enabled -> Surface1.copy(alpha = 0.45f)
                         else -> Surface1
                     }
                     val borderColor = when {
                         selected -> accentColor
+                        customTint != null -> customTint
                         !enabled -> CardBorder.copy(alpha = 0.4f)
                         else -> CardBorder
                     }
@@ -483,7 +487,7 @@ fun SeatPickerGrid(
                             .heightIn(min = 56.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(bg)
-                            .border(if (selected) 2.dp else 1.dp, borderColor, RoundedCornerShape(14.dp))
+                            .border(if (selected || customTint != null) 2.dp else 1.dp, borderColor, RoundedCornerShape(14.dp))
                             .clickable(enabled = enabled, role = SemanticsRole.Button) { onSelect(p.id) }
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,

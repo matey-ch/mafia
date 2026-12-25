@@ -62,6 +62,8 @@ fun SpeechScreen(vm: GameViewModel) {
         .map { it.targetId }
         .toSet()
 
+    val myNomination = s.nominationOf(speaker.id)
+
     Screen(
         title = t("day_title", s.dayNumber),
         subtitle = if (s.skipVotesRemaining > 0) {
@@ -75,7 +77,15 @@ fun SpeechScreen(vm: GameViewModel) {
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    GhostButton(t("nominate"), Modifier.weight(1f)) { nominateOpen = true }
+                    if (myNomination != null) {
+                        BigButton(
+                            t("nominated_chip", myNomination + 1),
+                            Modifier.weight(1f),
+                            color = Gold.copy(alpha = 0.25f),
+                        ) { nominateOpen = true }
+                    } else {
+                        GhostButton(t("nominate"), Modifier.weight(1f)) { nominateOpen = true }
+                    }
                     GhostButton(t("who_nominated_short"), Modifier.weight(1f)) {
                         nomTableOpen = true
                     }
@@ -181,7 +191,7 @@ fun SpeechScreen(vm: GameViewModel) {
             if (s.nominations.isNotEmpty()) {
                 Text(t("on_vote"), color = Moon, fontSize = 13.sp)
                 Spacer(Modifier.height(4.dp))
-                Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
+                Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())) {
                     s.nominations.forEachIndexed { idx, nom ->
                         val target = s.player(nom.targetId)
                         val by = s.player(nom.byId)
@@ -190,7 +200,15 @@ fun SpeechScreen(vm: GameViewModel) {
                             badge = "#${idx + 1}",
                             badgeColor = Blood,
                             trailing = t("nominated_by", by.name),
-                            onClick = { vm.clearNomination(nom.byId) },
+                            extra = {
+                                IconButton(onClick = { vm.clearNomination(nom.byId) }) {
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        contentDescription = t("remove"),
+                                        tint = Muted,
+                                    )
+                                }
+                            },
                         )
                     }
                 }
@@ -207,14 +225,13 @@ fun SpeechScreen(vm: GameViewModel) {
     }
 
     if (nominateOpen) {
-        val eligible = s.alivePlayers.filter {
-            it.id != speaker.id && it.id !in alreadyNominatedByOthers
-        }
-        PickPlayerDialog(
+        PickNominationDialog(
             title = t("who_nominates", speaker.name),
-            players = eligible,
-            selectedId = s.nominationOf(speaker.id),
-            onClear = if (s.nominationOf(speaker.id) != null) {
+            allPlayers = s.players,
+            speakerId = speaker.id,
+            alreadyNominatedByOthers = alreadyNominatedByOthers,
+            selectedId = myNomination,
+            onClear = if (myNomination != null) {
                 { vm.clearNomination(speaker.id); nominateOpen = false }
             } else null,
             onDismiss = { nominateOpen = false },
@@ -393,48 +410,85 @@ fun PickPlayerDialog(
 }
 
 @Composable
+fun PickNominationDialog(
+    title: String,
+    allPlayers: List<com.serg.mafia.model.Player>,
+    speakerId: Int,
+    alreadyNominatedByOthers: Set<Int>,
+    onDismiss: () -> Unit,
+    onPick: (Int) -> Unit,
+    selectedId: Int? = null,
+    onClear: (() -> Unit)? = null,
+) {
+    WideDialog(
+        title = title,
+        onDismiss = onDismiss,
+        footer = {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onClear != null) {
+                    GhostButton(t("remove"), Modifier.weight(1f), onClick = onClear)
+                }
+                BigButton(t("cancel"), Modifier.weight(1f), color = Surface2, onClick = onDismiss)
+            }
+        },
+    ) {
+        SeatPickerGrid(
+            players = allPlayers,
+            isSelected = { it.id == selectedId },
+            isEnabled = { it.alive && it.id != speakerId && it.id !in alreadyNominatedByOthers },
+            accentColor = Gold,
+            badgeFor = { p ->
+                when {
+                    !p.alive -> t("seat_dead") to Muted
+                    p.id == speakerId -> t("seat_unavailable_self") to Muted
+                    p.id in alreadyNominatedByOthers -> t("seat_unavailable_dup") to Blood
+                    p.id == selectedId -> t("on_vote") to Gold
+                    else -> null
+                }
+            },
+            onSelect = onPick,
+        )
+    }
+}
+
+@Composable
 fun NominationTableDialog(vm: GameViewModel, onDismiss: () -> Unit) {
     val s = vm.s
     var picking by remember { mutableStateOf<Int?>(null) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Surface1,
-        title = { Text(t("nomination_table"), color = Gold) },
-        text = {
-            Column {
-                Text(t("nomination_table_hint_fiim"), color = Muted, fontSize = 12.sp)
-                Spacer(Modifier.height(8.dp))
-                LazyColumn(Modifier.heightIn(max = 420.dp)) {
-                    items(s.alivePlayers, key = { it.id }) { p ->
-                        val target = s.nominationOf(p.id)
-                        PlayerRow(
-                            player = p,
-                            trailing = target?.let { t("arrow_to", s.player(it).name) } ?: t("nobody"),
-                            trailingColor = if (target != null) Gold else Muted,
-                            onClick = { picking = p.id },
-                            extra = {
-                                if (target != null) {
-                                    IconButton(onClick = { vm.clearNomination(p.id) }) {
-                                        Icon(Icons.Filled.Close, contentDescription = t("remove"), tint = Moon)
-                                    }
-                                }
-                            },
-                        )
-                    }
-                }
+    WideDialog(
+        title = t("nomination_table"),
+        subtitle = t("nomination_table_hint_fiim"),
+        onDismiss = onDismiss,
+        footer = { BigButton(t("ok"), onClick = onDismiss) },
+    ) {
+        LazyColumn(Modifier.heightIn(max = 420.dp)) {
+            items(s.alivePlayers, key = { it.id }) { p ->
+                val target = s.nominationOf(p.id)
+                PlayerRow(
+                    player = p,
+                    trailing = target?.let { t("arrow_to", s.player(it).name) } ?: t("nobody"),
+                    trailingColor = if (target != null) Gold else Muted,
+                    onClick = { picking = p.id },
+                    extra = {
+                        if (target != null) {
+                            IconButton(onClick = { vm.clearNomination(p.id) }) {
+                                Icon(Icons.Filled.Close, contentDescription = t("remove"), tint = Moon)
+                            }
+                        }
+                    },
+                )
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(t("ok"), color = Gold) }
-        },
-    )
+        }
+    }
 
     picking?.let { byId ->
         val taken = s.nominations.filter { it.byId != byId }.map { it.targetId }.toSet()
-        PickPlayerDialog(
+        PickNominationDialog(
             title = t("who_nominates", s.player(byId).name),
-            players = s.alivePlayers.filter { it.id != byId && it.id !in taken },
+            allPlayers = s.players,
+            speakerId = byId,
+            alreadyNominatedByOthers = taken,
             selectedId = s.nominationOf(byId),
             onClear = if (s.nominationOf(byId) != null) {
                 { vm.clearNomination(byId); picking = null }
@@ -458,62 +512,80 @@ fun FoulDialog(vm: GameViewModel, onDismiss: () -> Unit) {
 
     val shown = s.players.filter { it.alive || it.deathReasonKey == "death_fouls" }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Surface1,
-        title = { Text(t("fouls_title"), color = Color(0xFFEDE7F2)) },
-        text = {
+    WideDialog(
+        title = t("fouls_title"),
+        subtitle = t("fouls_rule_fiim"),
+        onDismiss = onDismiss,
+        footer = {
             Column {
-                Text(t("fouls_rule_fiim"), color = Muted, fontSize = 12.sp)
-                Spacer(Modifier.height(8.dp))
-                LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                    items(shown, key = { it.id }) { p ->
-                        PlayerRow(
-                            player = p,
-                            badge = if (p.fouls > 0) "${p.fouls}" else null,
-                            badgeColor = Blood,
-                            trailing = when {
-                                !p.alive -> t("foul_out")
-                                p.speechSkipPending -> t("foul_skip")
-                                else -> null
-                            },
-                            onClick = if (p.alive) {
-                                {
-                                    if (p.fouls + 1 >= FiimRules.FOULS_REMOVE) {
-                                        foulConfirmId = p.id
-                                    } else {
-                                        vm.addFoul(p.id)
-                                    }
-                                }
-                            } else null,
-                            extra = {
-                                if (p.fouls > 0) {
-                                    IconButton(onClick = { vm.removeFoul(p.id) }) {
-                                        Icon(Icons.Filled.Remove, contentDescription = t("foul_minus"), tint = Moon)
-                                    }
-                                }
-                                if (p.alive) {
-                                    IconButton(onClick = { dqConfirmId = p.id }) {
-                                        Icon(Icons.Filled.PersonOff, contentDescription = t("dq_player"), tint = ErrorRed)
-                                    }
-                                }
-                            },
-                        )
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Text(t("ppk_label"), color = Muted, fontSize = 12.sp)
+                Text(t("ppk_label"), color = Muted, fontSize = 11.sp)
                 Spacer(Modifier.height(4.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GhostButton(t("ppk_red"), Modifier.weight(1f)) { ppkConfirm = Faction.RED }
                     GhostButton(t("ppk_black"), Modifier.weight(1f)) { ppkConfirm = Faction.BLACK }
                 }
+                Spacer(Modifier.height(8.dp))
+                BigButton(t("ok"), color = Surface2, onClick = onDismiss)
             }
         },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(t("ok"), color = Gold) }
-        },
-    )
+    ) {
+        LazyColumn(Modifier.heightIn(max = 390.dp)) {
+            items(shown, key = { it.id }) { p ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 3.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Surface2)
+                        .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "${p.id + 1}. ${p.name}",
+                            color = if (p.alive) Color(0xFFEDE7F2) else Muted,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                        val note = when {
+                            !p.alive -> t("foul_out")
+                            p.speechSkipPending -> t("foul_skip")
+                            p.fouls > 0 -> t("fouls_mark", p.fouls)
+                            else -> null
+                        }
+                        if (note != null) {
+                            Text(
+                                note,
+                                color = if (p.fouls >= 3 || !p.alive) ErrorRed else Gold,
+                                fontSize = 11.sp,
+                            )
+                        }
+                    }
+                    if (p.fouls > 0) {
+                        IconButton(onClick = { vm.removeFoul(p.id) }) {
+                            Icon(Icons.Filled.Remove, contentDescription = t("foul_minus"), tint = Moon)
+                        }
+                    }
+                    if (p.alive) {
+                        TextButton(
+                            onClick = {
+                                if (p.fouls + 1 >= FiimRules.FOULS_REMOVE) {
+                                    foulConfirmId = p.id
+                                } else {
+                                    vm.addFoul(p.id)
+                                }
+                            },
+                        ) {
+                            Text("+1", color = Gold, fontWeight = FontWeight.Bold)
+                        }
+                        IconButton(onClick = { dqConfirmId = p.id }) {
+                            Icon(Icons.Filled.PersonOff, contentDescription = t("dq_player"), tint = ErrorRed)
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     foulConfirmId?.let { pid ->
         val pp = s.player(pid)

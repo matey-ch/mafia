@@ -10,9 +10,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Flag
@@ -199,6 +204,9 @@ private fun Root(vm: GameViewModel, onLangChange: (Lang) -> Unit) {
         }
     }
 
+    val fouledCount = s.players.count { it.alive && it.fouls > 0 }
+    val hasThreeFouls = s.players.any { it.alive && it.fouls >= 3 }
+
     val headerActions: @Composable () -> Unit = {
         Row {
             if (s.phase != Phase.SETUP) {
@@ -213,6 +221,8 @@ private fun Root(vm: GameViewModel, onLangChange: (Lang) -> Unit) {
                     onClick = { foulOpen = true },
                     icon = Icons.Filled.Flag,
                     text = t("fouls_title"),
+                    tint = if (hasThreeFouls) ErrorRed else Gold,
+                    badgeCount = fouledCount,
                 )
                 HeaderIconButton(
                     onClick = { cheatOpen = true },
@@ -275,6 +285,8 @@ private fun HeaderIconButton(
     onClick: () -> Unit,
     icon: ImageVector,
     text: String,
+    tint: Color = Gold,
+    badgeCount: Int = 0,
 ) {
     TooltipBox(
         positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
@@ -282,7 +294,25 @@ private fun HeaderIconButton(
         state = rememberTooltipState(),
     ) {
         IconButton(onClick = onClick) {
-            Icon(icon, contentDescription = text, tint = Gold)
+            Box {
+                Icon(icon, contentDescription = text, tint = tint)
+                if (badgeCount > 0) {
+                    androidx.compose.foundation.layout.Box(
+                        modifier = Modifier
+                            .align(androidx.compose.ui.Alignment.TopEnd)
+                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .background(com.serg.mafia.ui.Blood),
+                    ) {
+                        Text(
+                            "$badgeCount",
+                            color = Color.White,
+                            fontSize = 9.sp,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
+                    }
+                }
+            }
         }
     }
 }

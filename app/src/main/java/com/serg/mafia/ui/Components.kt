@@ -1,12 +1,15 @@
 package com.serg.mafia.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -27,6 +30,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.MusicOff
 import androidx.compose.material.icons.filled.Pause
@@ -37,12 +41,14 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -57,14 +63,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.Role as SemanticsRole
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role as SemanticsRole
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.serg.mafia.audio.MusicController
 import com.serg.mafia.model.Player
 import com.serg.mafia.model.Role
@@ -72,6 +81,7 @@ import kotlinx.coroutines.delay
 
 val LocalMusic = staticCompositionLocalOf<MusicController> { error("music controller is not provided") }
 val LocalHeaderActions = staticCompositionLocalOf<@Composable () -> Unit> { {} }
+val CardBorder = Color(0xFF2D2638)
 
 @Composable
 fun Screen(
@@ -86,40 +96,130 @@ fun Screen(
             .fillMaxSize()
             .background(Ink)
             .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 6.dp),
     ) {
+        // Компактна верхня панель: іконки не стискають заголовок на вузькому екрані.
         Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Top,
+            Modifier.fillMaxWidth().heightIn(min = 44.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = Color(0xFFEDE7F2),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (subtitle != null) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        subtitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Muted,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+            Text(
+                t("app_name").uppercase(),
+                color = Gold.copy(alpha = 0.72f),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.6.sp,
+                modifier = Modifier.weight(1f),
+            )
             headerActions()
         }
-        Spacer(Modifier.height(14.dp))
+        Text(
+            title,
+            style = MaterialTheme.typography.headlineMedium,
+            color = Color(0xFFEDE7F2),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (subtitle != null) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Muted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
         Box(Modifier.weight(1f)) { content() }
         if (bottom != null) {
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
             bottom()
         }
+        Spacer(Modifier.height(6.dp))
         MiniPlayer()
+    }
+}
+
+/** Широкий зручний діалог для списків (фоли, таблиця, історія, протокол). */
+@Composable
+fun WideDialog(
+    title: String,
+    subtitle: String? = null,
+    onDismiss: () -> Unit,
+    footer: @Composable (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 20.dp)
+                .heightIn(max = 680.dp),
+            shape = RoundedCornerShape(22.dp),
+            color = Surface1,
+            border = BorderStroke(1.dp, CardBorder),
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(title, style = MaterialTheme.typography.titleLarge, color = Gold)
+                        if (subtitle != null) {
+                            Text(subtitle, color = Muted, fontSize = 12.sp)
+                        }
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Filled.Close, contentDescription = t("close"), tint = Muted)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                HorizontalDivider(color = CardBorder)
+                Spacer(Modifier.height(10.dp))
+                Column(Modifier.weight(1f, fill = false), content = content)
+                if (footer != null) {
+                    Spacer(Modifier.height(10.dp))
+                    footer()
+                }
+            }
+        }
+    }
+}
+
+/** Смужка етапів (наприклад, Стрільба · Дон · Шериф). */
+@Composable
+fun StepIndicatorBar(labels: List<String>, activeIndex: Int, modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        labels.forEachIndexed { idx, label ->
+            val active = idx == activeIndex
+            val done = idx < activeIndex
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(
+                            when {
+                                active -> Gold
+                                done -> Gold.copy(alpha = 0.45f)
+                                else -> Surface2
+                            },
+                        ),
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    label,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = if (active) Gold else Muted,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                )
+            }
+        }
     }
 }
 
@@ -136,28 +236,45 @@ fun BigButton(
         enabled = enabled,
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 54.dp),
+            .heightIn(min = 52.dp),
         shape = RoundedCornerShape(14.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = Color.White),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = color,
+            contentColor = Color.White,
+            disabledContainerColor = Surface2,
+            disabledContentColor = Muted,
+        ),
     ) {
-        Text(text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, textAlign = TextAlign.Center)
+        Text(
+            text,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
 @Composable
-fun GhostButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+fun GhostButton(
+    text: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.heightIn(min = 48.dp),
+        modifier = modifier.heightIn(min = 46.dp),
         shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, if (enabled) Color(0xFF42394E) else Color(0xFF282230)),
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
     ) {
-        // На телефоне кнопки в ряду узкие: текст ужимаем до двух строк.
         Text(
             text,
-            color = Muted,
-            fontSize = 14.sp,
+            color = if (enabled) Color(0xFFD0C9DC) else Muted.copy(alpha = 0.5f),
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
             maxLines = 2,
             softWrap = true,
             overflow = TextOverflow.Ellipsis,
@@ -176,7 +293,7 @@ fun RolePortraitCard(role: Role, size: Int = 180, showTitle: Boolean = true) {
             modifier = Modifier
                 .size(size.dp)
                 .clip(RoundedCornerShape(20.dp))
-                .border(2.dp, factionColor(role.faction).copy(alpha = 0.5f), RoundedCornerShape(20.dp)),
+                .border(2.dp, factionColor(role.faction).copy(alpha = 0.55f), RoundedCornerShape(20.dp)),
         )
         if (showTitle) {
             Spacer(Modifier.height(10.dp))
@@ -189,7 +306,7 @@ fun RolePortraitCard(role: Role, size: Int = 180, showTitle: Boolean = true) {
     }
 }
 
-/** Строка игрока в списке: номер, имя, метки фолов/ролей, отметка выбора. */
+/** Строка гравця в списку: номер, ім'я, мітки стану, бейдж. */
 @Composable
 fun PlayerRow(
     player: Player,
@@ -205,40 +322,43 @@ fun PlayerRow(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
+            .padding(vertical = 3.dp)
             .then(
-                if (onClick != null)
+                if (onClick != null) {
                     Modifier.selectable(selected = selected, role = SemanticsRole.RadioButton) { onClick() }
-                else
-                    Modifier
+                } else Modifier,
             ),
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (selected) Blood.copy(alpha = 0.22f) else Surface1,
         ),
-        border = if (selected) androidx.compose.foundation.BorderStroke(1.5.dp, Blood) else null,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) Blood else CardBorder,
+        ),
     ) {
         Row(
             Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 48.dp)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 Modifier
-                    .size(30.dp)
+                    .size(32.dp)
                     .clip(CircleShape)
-                    .background(if (player.alive) Surface2 else Color(0xFF2A1D1D)),
+                    .background(if (player.alive) Surface2 else Color(0xFF2B1D20)),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     "${player.id + 1}",
                     color = if (player.alive) Gold else Muted,
                     fontWeight = FontWeight.Bold,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
                 )
             }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     player.name,
@@ -255,15 +375,14 @@ fun PlayerRow(
                 if (marks.isNotEmpty()) {
                     Text(
                         marks.joinToString(" · "),
-                        color = Muted,
-                        fontSize = 12.sp,
+                        color = if (player.fouls >= 3 && player.alive) ErrorRed else Muted,
+                        fontSize = 11.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
             if (badge != null) {
-                // Текстовий колір бейджа: Blood і RedTeam занадто темні для тексту на 14% тлі.
                 val badgeTextColor = when (badgeColor) {
                     Blood -> ErrorRed
                     RedTeam -> RedTeamLight
@@ -273,22 +392,22 @@ fun PlayerRow(
                     badge,
                     color = badgeTextColor,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .background(badgeColor.copy(alpha = 0.14f))
+                        .background(badgeColor.copy(alpha = 0.16f))
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                 )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(6.dp))
             }
             if (trailing != null) {
                 Text(
                     trailing,
                     color = trailingColor,
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
                 )
             }
             extra?.invoke()
@@ -296,13 +415,11 @@ fun PlayerRow(
     }
 }
 
-/** Список для выбора цели: живые сверху, мёртвые не показываем. */
 @Composable
 fun PlayerPicker(
     players: List<Player>,
     selectedId: Int?,
     modifier: Modifier = Modifier,
-    // @Composable: подписи бейджей берутся из словаря переводов.
     badgeFor: @Composable (Player) -> Pair<String, Color>? = { null },
     onSelect: (Int) -> Unit,
 ) {
@@ -321,9 +438,119 @@ fun PlayerPicker(
 }
 
 /**
- * Таймер речи: старт / пауза / сброс. Сам не тикает в фоне —
- * ведущий держит телефон в руках и экран не гаснет.
+ * Сітка 2×5 із фіксованими позиціями місць 1..10: без скролу,
+ * великі зони натискання і м'язова пам'ять у темряві та під таймер.
  */
+@Composable
+fun SeatPickerGrid(
+    players: List<Player>,
+    modifier: Modifier = Modifier,
+    isSelected: (Player) -> Boolean = { false },
+    isEnabled: (Player) -> Boolean = { true },
+    badgeFor: @Composable (Player) -> Pair<String, Color>? = { null },
+    accentColor: Color = Gold,
+    onSelect: (Int) -> Unit,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        players.chunked(2).forEach { pair ->
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                pair.forEach { p ->
+                    val selected = isSelected(p)
+                    val enabled = isEnabled(p)
+                    val badge = badgeFor(p)
+                    val bg = when {
+                        selected -> accentColor.copy(alpha = 0.22f)
+                        !enabled -> Surface1.copy(alpha = 0.45f)
+                        else -> Surface1
+                    }
+                    val borderColor = when {
+                        selected -> accentColor
+                        !enabled -> CardBorder.copy(alpha = 0.4f)
+                        else -> CardBorder
+                    }
+                    Row(
+                        Modifier
+                            .weight(1f)
+                            .heightIn(min = 56.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(bg)
+                            .border(if (selected) 2.dp else 1.dp, borderColor, RoundedCornerShape(14.dp))
+                            .clickable(enabled = enabled, role = SemanticsRole.Button) { onSelect(p.id) }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    when {
+                                        selected -> accentColor
+                                        enabled -> Surface2
+                                        else -> Color(0xFF231D27)
+                                    },
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "${p.id + 1}",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                color = when {
+                                    selected -> Ink
+                                    enabled -> Gold
+                                    else -> Muted.copy(alpha = 0.55f)
+                                },
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                p.name,
+                                fontSize = 13.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = when {
+                                    selected -> Color(0xFFFFFFFF)
+                                    enabled -> Color(0xFFEDE7F2)
+                                    else -> Muted.copy(alpha = 0.55f)
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (badge != null) {
+                                val badgeTextColor = when (badge.second) {
+                                    Blood -> ErrorRed
+                                    RedTeam -> RedTeamLight
+                                    else -> badge.second
+                                }
+                                Text(
+                                    badge.first,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (enabled) badgeTextColor else badgeTextColor.copy(alpha = 0.55f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (pair.size == 1) {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+/** Таймер із табличними цифрами (не «смикається» при відліку) та компактним режимом для ночі. */
 @Composable
 fun SpeechTimer(
     totalSeconds: Int,
@@ -351,33 +578,44 @@ fun SpeechTimer(
     val progress = if (totalSeconds == 0) 0f else remaining / totalSeconds.toFloat()
     val warnAt = if (totalSeconds <= 15) 3 else 10
     val isLow = remaining <= warnAt
+    val timeText = "%d:%02d".format(remaining / 60, remaining % 60)
 
     if (compact) {
         Column(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(Surface1)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .border(1.dp, if (isLow) ErrorRed.copy(alpha = 0.6f) else CardBorder, RoundedCornerShape(14.dp))
+                .padding(horizontal = 14.dp, vertical = 8.dp),
         ) {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "%d:%02d".format(remaining / 60, remaining % 60),
-                    fontSize = 26.sp,
+                    timeText,
+                    fontSize = 28.sp,
                     fontWeight = FontWeight.Bold,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
                     color = if (isLow) ErrorRed else Color(0xFFEDE7F2),
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(onClick = { running = !running }) {
+                Button(
+                    onClick = { running = !running },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (running) Surface2 else Gold,
+                        contentColor = if (running) Color(0xFFEDE7F2) else Ink,
+                    ),
+                ) {
                     Icon(
                         if (running) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = if (running) t("pause") else t("start"),
-                        tint = Gold,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
                     )
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (running) t("pause") else t("start"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
+                Spacer(Modifier.width(4.dp))
                 IconButton(
                     onClick = {
                         running = false
@@ -385,13 +623,10 @@ fun SpeechTimer(
                         fired = false
                     },
                 ) {
-                    Icon(
-                        Icons.Filled.Refresh,
-                        contentDescription = t("reset"),
-                        tint = Moon,
-                    )
+                    Icon(Icons.Filled.Refresh, contentDescription = t("reset"), tint = Moon)
                 }
             }
+            Spacer(Modifier.height(4.dp))
             LinearProgressIndicator(
                 progress = { progress },
                 modifier = Modifier
@@ -405,14 +640,23 @@ fun SpeechTimer(
         return
     }
 
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Surface1)
+            .border(1.dp, if (isLow) ErrorRed.copy(alpha = 0.65f) else CardBorder, RoundedCornerShape(18.dp))
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+    ) {
         Text(
-            "%d:%02d".format(remaining / 60, remaining % 60),
+            timeText,
             fontSize = 56.sp,
             fontWeight = FontWeight.Bold,
+            style = TextStyle(fontFeatureSettings = "tnum"),
             color = if (isLow) ErrorRed else Color(0xFFEDE7F2),
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         LinearProgressIndicator(
             progress = { progress },
             modifier = Modifier
@@ -422,30 +666,31 @@ fun SpeechTimer(
             color = if (isLow) Blood else Gold,
             trackColor = Surface2,
         )
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(
                 onClick = { running = !running },
                 shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Surface2),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (running) Surface2 else Gold,
+                    contentColor = if (running) Color(0xFFEDE7F2) else Ink,
+                ),
             ) {
-                // Icon всередині кнопки з текстом — contentDescription=null (текст є підписом)
                 Icon(
                     if (running) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                     contentDescription = null,
-                    tint = Gold,
                 )
                 Spacer(Modifier.width(6.dp))
-                Text(if (running) t("pause") else t("start"), color = Color(0xFFEDE7F2))
+                Text(if (running) t("pause") else t("start"), fontWeight = FontWeight.SemiBold)
             }
-            Button(
+            OutlinedButton(
                 onClick = {
                     running = false
                     remaining = totalSeconds
                     fired = false
                 },
                 shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Surface2),
+                border = BorderStroke(1.dp, Color(0xFF42394E)),
             ) {
                 Icon(Icons.Filled.Refresh, contentDescription = null, tint = Moon)
                 Spacer(Modifier.width(6.dp))
@@ -455,7 +700,6 @@ fun SpeechTimer(
     }
 }
 
-/** Мини-плеер: живёт внизу каждого экрана. */
 @Composable
 fun MiniPlayer() {
     val music = LocalMusic.current
@@ -466,10 +710,10 @@ fun MiniPlayer() {
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
                 .background(Surface1)
-                .padding(horizontal = 8.dp, vertical = 4.dp),
+                .border(1.dp, CardBorder, RoundedCornerShape(14.dp))
+                .padding(horizontal = 6.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Описуємо дію («Вимкнути/Увімкнути музику»), а не поточний стан іконки
             IconButton(onClick = { music.enableMusic(!music.enabled) }) {
                 Icon(
                     if (music.enabled) Icons.Filled.MusicNote else Icons.Filled.MusicOff,
@@ -482,6 +726,7 @@ fun MiniPlayer() {
                 color = Muted,
                 fontSize = 12.sp,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f)
                     .selectable(selected = false, role = SemanticsRole.Button) { showVolume = !showVolume },

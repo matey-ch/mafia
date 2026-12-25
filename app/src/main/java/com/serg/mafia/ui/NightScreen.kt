@@ -2,6 +2,7 @@ package com.serg.mafia.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,8 +13,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.GpsOff
 import androidx.compose.material.icons.filled.PersonOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -66,6 +72,16 @@ fun NightScreen(vm: GameViewModel) {
         NightStepRole.SHERIFF_CHECK -> Role.SHERIFF
     }
 
+    val nextLabel = when {
+        actorDead -> if (s.nightStepIndex == steps.lastIndex) t("night_finish") else t("next")
+        step == NightStepRole.MAFIA_SHOOT && selected != null -> t("night_shoot_next", selected + 1)
+        step == NightStepRole.MAFIA_SHOOT -> t("night_miss_next")
+        s.nightStepIndex == steps.lastIndex && selected != null -> t("night_finish_with", selected + 1)
+        s.nightStepIndex == steps.lastIndex -> t("night_finish_skip")
+        selected != null -> t("night_check_next", selected + 1)
+        else -> t("night_skip_check")
+    }
+
     Screen(
         title = t("night_title", s.nightNumber),
         subtitle = t("night_step", s.nightStepIndex + 1, steps.size),
@@ -73,27 +89,38 @@ fun NightScreen(vm: GameViewModel) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GhostButton(t("back"), Modifier.weight(1f)) { vm.nightBack() }
                 BigButton(
-                    if (s.nightStepIndex == steps.lastIndex) t("night_finish") else t("next"),
+                    nextLabel,
                     Modifier.weight(2f),
+                    color = if (step == NightStepRole.MAFIA_SHOOT && !actorDead && selected == null) Surface2 else Blood,
                 ) { vm.nightNext() }
             }
         },
     ) {
-        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            StepIndicatorBar(
+                labels = listOf(t("step_label_shoot"), t("step_label_don"), t("step_label_sheriff")),
+                activeIndex = s.nightStepIndex,
+            )
+            Spacer(Modifier.height(10.dp))
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                RolePortraitCard(portraitRole, size = 80, showTitle = false)
-                Column(Modifier.padding(start = 14.dp).weight(1f)) {
+                RolePortraitCard(portraitRole, size = 64, showTitle = false)
+                Column(Modifier.padding(start = 12.dp).weight(1f)) {
                     Text(t(step.titleKey), style = MaterialTheme.typography.titleLarge, color = Gold)
-                    Text(t(step.promptKey), color = Muted, fontSize = 13.sp)
+                    Text(t(step.promptKey), color = Muted, fontSize = 12.sp)
                     if (step == NightStepRole.MAFIA_SHOOT && s.aliveBlack.size > 1) {
                         Text(t("blacks_alive", s.aliveBlack.size), color = BlackTeam, fontSize = 12.sp)
                     }
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
 
             SpeechTimer(
                 totalSeconds = step.timerSeconds,
@@ -102,21 +129,42 @@ fun NightScreen(vm: GameViewModel) {
                 compact = true,
                 onFinished = { music.sfx(Sfx.TIMEUP) },
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
 
             if (actorDead) {
-                DeadRolePlaceholder(Modifier.weight(1f))
+                DeadRolePlaceholder(Modifier.fillMaxWidth().height(260.dp))
             } else {
                 if (step == NightStepRole.MAFIA_SHOOT) {
-                    GhostButton(
-                        if (s.night.mafiaMissed) t("miss_selected") else t("mark_miss"),
-                        Modifier.fillMaxWidth(),
-                    ) { vm.setMafiaMiss(!s.night.mafiaMissed) }
-                    Spacer(Modifier.height(6.dp))
-                    if (s.night.mafiaMissed) {
-                        Banner(t("miss_banner_fiim"), Moon)
-                        Spacer(Modifier.height(6.dp))
+                    val missActive = s.night.mafiaMissed
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (missActive) Moon.copy(alpha = 0.22f) else Surface1)
+                            .border(
+                                1.5.dp,
+                                if (missActive) Moon else CardBorder,
+                                RoundedCornerShape(12.dp),
+                            )
+                            .clickable { vm.setMafiaMiss(!missActive) }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            if (missActive) Icons.Filled.Check else Icons.Filled.GpsOff,
+                            contentDescription = null,
+                            tint = if (missActive) Moon else Muted,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            if (missActive) t("miss_banner_fiim") else t("mark_miss"),
+                            color = if (missActive) Moon else Color(0xFFEDE7F2),
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 14.sp,
+                        )
                     }
+                    Spacer(Modifier.height(8.dp))
                 }
 
                 if (step == NightStepRole.DON_CHECK && selected != null) {
@@ -125,7 +173,7 @@ fun NightScreen(vm: GameViewModel) {
                         if (target.role == Role.SHERIFF) t("is_sheriff") else t("not_sheriff"),
                         if (target.role == Role.SHERIFF) Gold else Muted,
                     )
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
                 }
 
                 if (step == NightStepRole.SHERIFF_CHECK && selected != null) {
@@ -134,15 +182,21 @@ fun NightScreen(vm: GameViewModel) {
                         t("check_result", target.name, t(factionKey(target.role.checksAs))),
                         factionColor(target.role.checksAs),
                     )
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
                 }
 
-                PlayerPicker(
-                    players = s.alivePlayers,
-                    selectedId = selected,
-                    modifier = Modifier.weight(1f),
+                SeatPickerGrid(
+                    players = s.players,
+                    isSelected = { it.id == selected },
+                    isEnabled = { it.alive },
+                    accentColor = when (step) {
+                        NightStepRole.MAFIA_SHOOT -> ErrorRed
+                        NightStepRole.DON_CHECK -> Gold
+                        NightStepRole.SHERIFF_CHECK -> Gold
+                    },
                     badgeFor = { p ->
                         when {
+                            !p.alive -> t("seat_dead") to Muted
                             step == NightStepRole.SHERIFF_CHECK ->
                                 t(factionKey(p.role.checksAs)) to factionColor(p.role.checksAs)
                             step == NightStepRole.DON_CHECK && p.role == Role.SHERIFF ->
@@ -178,9 +232,15 @@ fun BestMoveScreen(vm: GameViewModel) {
             }
         },
     ) {
-        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Text(
-                t("best_move_prompt", s.bestMovePicks.size, FiimRules.BEST_MOVE_MAX_PICKS),
+                // FIX: передаємо всі 3 аргументи (раніше було 2 → MissingFormatArgumentException!)
+                t("best_move_prompt", FiimRules.BEST_MOVE_MAX_PICKS, s.bestMovePicks.size, FiimRules.BEST_MOVE_MAX_PICKS),
                 color = Muted,
                 fontSize = 14.sp,
                 textAlign = TextAlign.Center,
@@ -195,18 +255,37 @@ fun BestMoveScreen(vm: GameViewModel) {
             )
             Spacer(Modifier.height(10.dp))
             if (s.bestMovePicks.isNotEmpty()) {
-                Banner(
-                    t("best_move_picked", s.bestMovePicks.sorted().joinToString { "${it + 1}" }),
-                    Gold,
-                )
-                Spacer(Modifier.height(6.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                ) {
+                    s.bestMovePicks.sorted().forEach { id ->
+                        Text(
+                            "№${id + 1} ×",
+                            color = Ink,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Gold)
+                                .clickable { vm.toggleBestMovePick(id) }
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
             }
-            PlayerPicker(
-                players = s.players.filter { it.id != victim.id },
-                selectedId = null,
-                modifier = Modifier.weight(1f),
+            SeatPickerGrid(
+                players = s.players,
+                isSelected = { it.id in s.bestMovePicks },
+                isEnabled = { it.id != victim.id && (it.id in s.bestMovePicks || s.bestMovePicks.size < FiimRules.BEST_MOVE_MAX_PICKS) },
+                accentColor = Gold,
                 badgeFor = { p ->
-                    if (p.id in s.bestMovePicks) t("best_move_badge") to Gold else null
+                    when {
+                        p.id == victim.id -> t("seat_dead") to Muted
+                        p.id in s.bestMovePicks -> t("best_move_badge") to Gold
+                        else -> null
+                    }
                 },
                 onSelect = { id -> vm.toggleBestMovePick(id) },
             )

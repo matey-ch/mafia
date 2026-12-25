@@ -1,6 +1,7 @@
 package com.serg.mafia.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,10 +32,6 @@ import com.serg.mafia.model.FirstNightStep
 import com.serg.mafia.model.GameViewModel
 import com.serg.mafia.model.Role
 
-/**
- * Перша ігрова ніч за ФІІМ (§4.2):
- * 1) Договірка мафії (60 с) → 2) Позначення Шерифа (10 с) → 3) Вільна посадка (30 с).
- */
 @Composable
 fun IntroNightScreen(vm: GameViewModel) {
     val s = vm.s
@@ -64,29 +61,40 @@ fun IntroNightScreen(vm: GameViewModel) {
         },
     ) {
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            StepIndicatorBar(
+                labels = listOf(t("step_label_mafia_intro"), t("step_label_sheriff"), t("step_label_seating")),
+                activeIndex = s.firstNightStepIndex,
+            )
+            Spacer(Modifier.height(14.dp))
             when (step) {
-                FirstNightStep.MAFIA_INTRO -> RolePortraitCard(Role.MAFIA, size = 104, showTitle = false)
-                FirstNightStep.SHERIFF_MARK -> RolePortraitCard(Role.SHERIFF, size = 104, showTitle = false)
+                FirstNightStep.MAFIA_INTRO -> RolePortraitCard(Role.MAFIA, size = 96, showTitle = false)
+                FirstNightStep.SHERIFF_MARK -> RolePortraitCard(Role.SHERIFF, size = 96, showTitle = false)
                 FirstNightStep.FREE_SEATING -> Box(
                     Modifier
-                        .size(104.dp)
+                        .size(96.dp)
                         .clip(RoundedCornerShape(20.dp))
-                        .background(Surface2),
+                        .background(Surface2)
+                        .border(1.5.dp, Gold.copy(alpha = 0.4f), RoundedCornerShape(20.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         Icons.Filled.SelfImprovement,
                         contentDescription = null,
                         tint = Gold,
-                        modifier = Modifier.size(56.dp),
+                        modifier = Modifier.size(52.dp),
                     )
                 }
             }
             Spacer(Modifier.height(10.dp))
-            Text(t(step.titleKey), style = MaterialTheme.typography.headlineMedium, color = Gold, textAlign = TextAlign.Center)
+            Text(
+                t(step.titleKey),
+                style = MaterialTheme.typography.titleLarge,
+                color = Gold,
+                textAlign = TextAlign.Center,
+            )
             Spacer(Modifier.height(4.dp))
-            Text(t(step.promptKey), color = Muted, textAlign = TextAlign.Center, fontSize = 14.sp)
-            Spacer(Modifier.height(10.dp))
+            Text(t(step.promptKey), color = Muted, textAlign = TextAlign.Center, fontSize = 13.sp)
+            Spacer(Modifier.height(12.dp))
 
             SpeechTimer(
                 totalSeconds = step.timerSeconds,

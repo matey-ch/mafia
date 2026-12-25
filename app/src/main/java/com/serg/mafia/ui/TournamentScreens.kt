@@ -87,92 +87,81 @@ fun PickSeatPlayerDialog(
 ) {
     var typed by remember(seatIndex) { mutableStateOf("") }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Surface1,
-        title = { Text(t("pick_seat_title", seatIndex + 1), color = Gold) },
-        text = {
-            Column {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OutlinedTextField(
-                        value = typed,
-                        onValueChange = { typed = it },
-                        label = { Text(t("new_player_name")) },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    IconButton(
-                        onClick = {
-                            if (typed.isNotBlank()) {
-                                onPick(typed.trim())
-                            }
-                        },
-                        enabled = typed.isNotBlank(),
+    WideDialog(
+        title = t("pick_seat_title", seatIndex + 1),
+        onDismiss = onDismiss,
+        footer = {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GhostButton(t("seat_clear"), Modifier.weight(1f)) { onPick("") }
+                BigButton(t("close"), Modifier.weight(1f), color = Surface2, onClick = onDismiss)
+            }
+        },
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                value = typed,
+                onValueChange = { typed = it },
+                label = { Text(t("new_player_name")) },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            IconButton(
+                onClick = {
+                    if (typed.isNotBlank()) onPick(typed.trim())
+                },
+                enabled = typed.isNotBlank(),
+            ) {
+                Icon(
+                    Icons.Filled.Check,
+                    contentDescription = t("add"),
+                    tint = if (typed.isNotBlank()) Gold else Muted,
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        if (roster.isEmpty()) {
+            Text(t("roster_empty_hint"), color = Muted, fontSize = 12.sp)
+        } else {
+            Text(t("roster_pick_hint"), color = Moon, fontSize = 12.sp)
+            Spacer(Modifier.height(6.dp))
+            LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                items(roster, key = { it }) { name ->
+                    val isCurrent = name == currentName
+                    val isTaken = name in takenNames && !isCurrent
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isCurrent) Gold.copy(alpha = 0.18f) else Surface2)
+                            .clickable(enabled = !isTaken) { onPick(name) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            Icons.Filled.Check,
-                            contentDescription = t("add"),
-                            tint = if (typed.isNotBlank()) Gold else Muted,
+                        Text(
+                            name,
+                            color = when {
+                                isCurrent -> Gold
+                                isTaken -> Muted.copy(alpha = 0.55f)
+                                else -> Color(0xFFEDE7F2)
+                            },
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                if (roster.isEmpty()) {
-                    Text(t("roster_empty_hint"), color = Muted, fontSize = 12.sp)
-                } else {
-                    Text(t("roster_pick_hint"), color = Moon, fontSize = 12.sp)
-                    Spacer(Modifier.height(6.dp))
-                    LazyColumn(Modifier.heightIn(max = 280.dp)) {
-                        items(roster, key = { it }) { name ->
-                            val isCurrent = name == currentName
-                            val isTaken = name in takenNames && !isCurrent
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 3.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(
-                                        when {
-                                            isCurrent -> Gold.copy(alpha = 0.18f)
-                                            else -> Surface2
-                                        },
-                                    )
-                                    .clickable(enabled = !isTaken) { onPick(name) }
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    name,
-                                    color = when {
-                                        isCurrent -> Gold
-                                        isTaken -> Muted.copy(alpha = 0.55f)
-                                        else -> Color(0xFFEDE7F2)
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                when {
-                                    isCurrent -> Icon(Icons.Filled.Check, contentDescription = null, tint = Gold)
-                                    isTaken -> Text(t("already_seated"), color = Muted, fontSize = 11.sp)
-                                }
-                            }
+                        when {
+                            isCurrent -> Icon(Icons.Filled.Check, contentDescription = null, tint = Gold)
+                            isTaken -> Text(t("already_seated"), color = Muted, fontSize = 11.sp)
                         }
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(t("close"), color = Muted) }
-        },
-        dismissButton = {
-            TextButton(onClick = { onPick("") }) { Text(t("seat_clear"), color = ErrorRed) }
-        },
-    )
+        }
+    }
 }
 
 /** Керування загальним списком гравців (додати / перейменувати / видалити). */
@@ -182,74 +171,68 @@ fun RosterDialog(vm: GameViewModel, onDismiss: () -> Unit) {
     var editingName by remember { mutableStateOf<String?>(null) }
     var editText by remember { mutableStateOf("") }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Surface1,
-        title = { Text(t("roster_title"), color = Gold) },
-        text = {
-            Column {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = newName,
-                        onValueChange = { newName = it },
-                        label = { Text(t("new_player_name")) },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    IconButton(
-                        onClick = {
-                            vm.addPlayerToRoster(newName)
-                            newName = ""
-                        },
-                        enabled = newName.isNotBlank(),
+    WideDialog(
+        title = t("roster_title"),
+        onDismiss = onDismiss,
+        footer = { BigButton(t("ok"), color = Surface2, onClick = onDismiss) },
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = newName,
+                onValueChange = { newName = it },
+                label = { Text(t("new_player_name")) },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(6.dp))
+            IconButton(
+                onClick = {
+                    vm.addPlayerToRoster(newName)
+                    newName = ""
+                },
+                enabled = newName.isNotBlank(),
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = t("add"), tint = Gold)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        if (vm.roster.isEmpty()) {
+            Text(t("roster_empty_hint"), color = Muted, fontSize = 13.sp)
+        } else {
+            LazyColumn(Modifier.heightIn(max = 380.dp)) {
+                items(vm.roster, key = { it }) { name ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Surface2)
+                            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Filled.Add, contentDescription = t("add"), tint = Gold)
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                if (vm.roster.isEmpty()) {
-                    Text(t("roster_empty_hint"), color = Muted, fontSize = 13.sp)
-                } else {
-                    LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                        items(vm.roster, key = { it }) { name ->
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 3.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Surface2)
-                                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    name,
-                                    color = Color(0xFFEDE7F2),
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                IconButton(
-                                    onClick = {
-                                        editingName = name
-                                        editText = name
-                                    },
-                                ) {
-                                    Icon(Icons.Filled.Edit, contentDescription = t("rename"), tint = Moon, modifier = Modifier.size(18.dp))
-                                }
-                                IconButton(onClick = { vm.removePlayerFromRoster(name) }) {
-                                    Icon(Icons.Filled.Delete, contentDescription = t("remove"), tint = ErrorRed, modifier = Modifier.size(18.dp))
-                                }
-                            }
+                        Text(
+                            name,
+                            color = Color(0xFFEDE7F2),
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        IconButton(
+                            onClick = {
+                                editingName = name
+                                editText = name
+                            },
+                        ) {
+                            Icon(Icons.Filled.Edit, contentDescription = t("rename"), tint = Moon, modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(onClick = { vm.removePlayerFromRoster(name) }) {
+                            Icon(Icons.Filled.Delete, contentDescription = t("remove"), tint = ErrorRed, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(t("ok"), color = Gold) }
-        },
-    )
+        }
+    }
 
     editingName?.let { old ->
         AlertDialog(
@@ -285,100 +268,104 @@ fun StandingsDialog(vm: GameViewModel, onDismiss: () -> Unit) {
     val rows = vm.standings
     var selected by remember { mutableStateOf<PlayerStanding?>(null) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Surface1,
-        title = { Text(t("standings_title"), color = Gold) },
-        text = {
-            Column {
-                Text(t("standings_hint"), color = Muted, fontSize = 11.sp)
-                Spacer(Modifier.height(8.dp))
-                if (rows.isEmpty()) {
-                    Text(t("standings_empty"), color = Muted, fontSize = 13.sp)
-                } else {
-                    LazyColumn(Modifier.heightIn(max = 420.dp)) {
-                        itemsIndexed(rows, key = { _, r -> r.name }) { idx, r ->
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 3.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (idx == 0) Gold.copy(alpha = 0.14f) else Surface2)
-                                    .clickable { selected = r }
-                                    .padding(horizontal = 10.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Box(
-                                    Modifier
-                                        .size(26.dp)
-                                        .clip(CircleShape)
-                                        .background(if (idx < 3) Gold.copy(alpha = 0.25f) else Surface1),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text("${idx + 1}", color = if (idx < 3) Gold else Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        r.name,
-                                        color = Color(0xFFEDE7F2),
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        t("standings_row_sub", r.games, r.wins, r.losses, r.draws),
-                                        color = Muted,
-                                        fontSize = 11.sp,
-                                    )
-                                }
-                                Text(
-                                    formatPoints(r.totalPoints),
-                                    color = Gold,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp,
-                                )
-                            }
+    WideDialog(
+        title = t("standings_title"),
+        subtitle = t("standings_hint"),
+        onDismiss = onDismiss,
+        footer = {
+            BigButton(t("close"), color = Surface2, onClick = onDismiss)
+        },
+    ) {
+        if (rows.isEmpty()) {
+            Text(t("standings_empty"), color = Muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp))
+        } else {
+            LazyColumn(Modifier.heightIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                itemsIndexed(rows, key = { _, r -> r.name }) { idx, r ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (idx == 0) Gold.copy(alpha = 0.14f) else Surface2)
+                            .clickable { selected = r }
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(if (idx < 3) Gold.copy(alpha = 0.25f) else Surface1),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "${idx + 1}",
+                                color = if (idx < 3) Gold else Muted,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
                         }
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                r.name,
+                                color = Color(0xFFEDE7F2),
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 15.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                t("standings_row_sub", r.games, r.wins, r.losses, r.draws),
+                                color = Muted,
+                                fontSize = 12.sp,
+                            )
+                        }
+                        Text(
+                            formatPoints(r.totalPoints),
+                            color = Gold,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                        )
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(t("close"), color = Gold) }
-        },
-    )
+        }
+    }
 
     selected?.let { r ->
-        AlertDialog(
-            onDismissRequest = { selected = null },
-            containerColor = Surface1,
-            title = { Text(r.name, color = Gold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    StatLine(t("st_total"), formatPoints(r.totalPoints), Gold)
-                    StatLine(t("st_games"), "${r.games} (${r.wins}/${r.losses}/${r.draws})")
-                    StatLine(t("st_base"), formatPoints(r.basePoints))
-                    StatLine(t("st_bm"), formatPoints(r.bestMovePoints))
-                    StatLine(t("st_judge"), formatPoints(r.judgeBonus))
-                    StatLine(t("st_comp"), formatPoints(r.compensationPoints))
-                    StatLine(t("st_penalties"), if (r.penaltiesTotal > 0) "-${formatPoints(r.penaltiesTotal)}" else "0.0", ErrorRed)
-                    StatLine(t("st_don_sheriff_wins"), "${r.winsAsDonOrSheriff}")
-                    StatLine(t("st_night1_kills"), "${r.firstNightKillsAsRed}")
-                }
+        WideDialog(
+            title = r.name,
+            onDismiss = { selected = null },
+            footer = {
+                BigButton(t("ok"), color = Surface2, onClick = { selected = null })
             },
-            confirmButton = {
-                TextButton(onClick = { selected = null }) { Text(t("ok"), color = Gold) }
-            },
-        )
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                StatLine(t("st_total"), formatPoints(r.totalPoints), Gold)
+                StatLine(t("st_games"), "${r.games} (${r.wins}/${r.losses}/${r.draws})")
+                StatLine(t("st_base"), formatPoints(r.basePoints))
+                StatLine(t("st_bm"), formatPoints(r.bestMovePoints))
+                StatLine(t("st_judge"), formatPoints(r.judgeBonus))
+                StatLine(t("st_comp"), formatPoints(r.compensationPoints))
+                StatLine(t("st_penalties"), if (r.penaltiesTotal > 0) "-${formatPoints(r.penaltiesTotal)}" else "0.0", ErrorRed)
+                StatLine(t("st_don_sheriff_wins"), "${r.winsAsDonOrSheriff}")
+                StatLine(t("st_night1_kills"), "${r.firstNightKillsAsRed}")
+            }
+        }
     }
 }
 
 @Composable
 private fun StatLine(label: String, value: String, valueColor: Color = Color(0xFFEDE7F2)) {
-    Row(Modifier.fillMaxWidth()) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(Surface2)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
         Text(label, color = Muted, fontSize = 13.sp, modifier = Modifier.weight(1f))
-        Text(value, color = valueColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Text(value, color = valueColor, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -389,65 +376,62 @@ fun HistoryDialog(vm: GameViewModel, onDismiss: () -> Unit) {
     var openProtocol by remember { mutableStateOf<GameRecord?>(null) }
     var deleteConfirm by remember { mutableStateOf<GameRecord?>(null) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Surface1,
-        title = { Text(t("history_title"), color = Gold) },
-        text = {
-            if (vm.history.isEmpty()) {
-                Text(t("history_empty"), color = Muted, fontSize = 13.sp)
-            } else {
-                LazyColumn(Modifier.heightIn(max = 440.dp)) {
-                    items(vm.history, key = { it.id }) { rec ->
-                        val title = when {
-                            rec.isDraw -> t("win_draw")
-                            rec.winner != null -> t(winnerKey(rec.winner))
-                            else -> t("game_over")
-                        }
-                        val color = when {
-                            rec.isDraw -> Moon
-                            rec.winner != null -> factionColor(rec.winner)
-                            else -> Gold
-                        }
-                        Card(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(containerColor = Surface2),
-                        ) {
-                            Column(Modifier.padding(10.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(title, color = color, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                        Text(formatDate(rec.timestampMs), color = Muted, fontSize = 11.sp)
-                                    }
-                                    IconButton(onClick = { deleteConfirm = rec }) {
-                                        Icon(Icons.Filled.Delete, contentDescription = t("remove"), tint = ErrorRed, modifier = Modifier.size(18.dp))
-                                    }
+    WideDialog(
+        title = t("history_title"),
+        onDismiss = onDismiss,
+        footer = {
+            BigButton(t("close"), color = Surface2, onClick = onDismiss)
+        },
+    ) {
+        if (vm.history.isEmpty()) {
+            Text(t("history_empty"), color = Muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp))
+        } else {
+            LazyColumn(Modifier.heightIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(vm.history, key = { it.id }) { rec ->
+                    val title = when {
+                        rec.isDraw -> t("win_draw")
+                        rec.winner != null -> t(winnerKey(rec.winner))
+                        else -> t("game_over")
+                    }
+                    val color = when {
+                        rec.isDraw -> Moon
+                        rec.winner != null -> factionColor(rec.winner)
+                        else -> Gold
+                    }
+                    Card(
+                        Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = Surface2),
+                    ) {
+                        Column(Modifier.padding(12.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(title, color = color, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                    Text(formatDate(rec.timestampMs), color = Muted, fontSize = 12.sp)
                                 }
-                                if (rec.bestMovePlayerName != null && rec.bestMoveSeats.isNotEmpty()) {
-                                    Text(
-                                        t("history_bm", rec.bestMovePlayerName, rec.bestMoveSeats.joinToString()),
-                                        color = Gold,
-                                        fontSize = 11.sp,
-                                    )
+                                IconButton(onClick = { deleteConfirm = rec }) {
+                                    Icon(Icons.Filled.Delete, contentDescription = t("remove"), tint = ErrorRed, modifier = Modifier.size(20.dp))
                                 }
-                                Spacer(Modifier.height(6.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    GhostButton(t("history_log_btn"), Modifier.weight(1f)) { openLog = rec }
-                                    GhostButton(t("protocol_btn"), Modifier.weight(1f)) { openProtocol = rec }
-                                }
+                            }
+                            if (rec.bestMovePlayerName != null && rec.bestMoveSeats.isNotEmpty()) {
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    t("history_bm", rec.bestMovePlayerName, rec.bestMoveSeats.joinToString()),
+                                    color = Gold,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                GhostButton(t("history_log_btn"), Modifier.weight(1f)) { openLog = rec }
+                                GhostButton(t("protocol_btn"), Modifier.weight(1f)) { openProtocol = rec }
                             }
                         }
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(t("close"), color = Gold) }
-        },
-    )
+        }
+    }
 
     openLog?.let { rec ->
         GameLogDialog(
@@ -494,27 +478,27 @@ fun GameLogDialog(
     log: List<LogEntry>,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Surface1,
-        title = { Text(title, color = Gold) },
-        text = {
-            LazyColumn(Modifier.heightIn(max = 460.dp)) {
-                items(log) { entry ->
-                    val line = formatLogLine(entry)
-                    Text(
-                        line,
-                        color = if (line.startsWith("—")) Gold else Color(0xFFEDE7F2),
-                        fontSize = 13.sp,
-                        modifier = Modifier.padding(vertical = 2.dp),
-                    )
-                }
+    WideDialog(
+        title = title,
+        onDismiss = onDismiss,
+        footer = {
+            BigButton(t("close"), color = Surface2, onClick = onDismiss)
+        },
+    ) {
+        LazyColumn(Modifier.heightIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            items(log) { entry ->
+                val line = formatLogLine(entry)
+                val isSection = line.startsWith("—")
+                Text(
+                    line,
+                    color = if (isSection) Gold else Color(0xFFEDE7F2),
+                    fontWeight = if (isSection) FontWeight.SemiBold else FontWeight.Normal,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(top = if (isSection) 8.dp else 2.dp, bottom = 2.dp),
+                )
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(t("close"), color = Gold) }
-        },
-    )
+        }
+    }
 }
 
 /** Редактор післяігрового протоколу: дод. бали судді (§8.3), штрафи (§8.4–8.6), ППК. */
@@ -527,62 +511,61 @@ fun ProtocolDialog(
     var editingPlayerSeat by remember { mutableStateOf<Int?>(null) }
     val totalJudge = record.totalJudgeBonusAwarded
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Surface1,
-        title = { Text(t("protocol_title"), color = Gold) },
-        text = {
-            Column {
-                Text(
-                    t("protocol_judge_sum", formatPoints(totalJudge)),
-                    color = if (totalJudge > 2.8 + 1e-9) ErrorRed else Muted,
-                    fontSize = 12.sp,
-                )
-                Spacer(Modifier.height(6.dp))
-                LazyColumn(Modifier.heightIn(max = 400.dp)) {
-                    items(record.players, key = { it.seat }) { p ->
-                        val pts = record.gameTotalWithoutComp(p)
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 3.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Surface2)
-                                .clickable { editingPlayerSeat = p.seat }
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    "${p.seat}. ${p.name}",
-                                    color = Color(0xFFEDE7F2),
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    t(p.role.titleKey) +
-                                        (if (p.removedByFoulOrDq) " · −0.8" else "") +
-                                        (if (p.ppkOffender) " · ППК −1.0" else ""),
-                                    color = factionColor(p.role.faction),
-                                    fontSize = 11.sp,
-                                )
-                            }
-                            Text(
-                                formatPoints(pts),
-                                color = Gold,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
-                            )
-                        }
+    WideDialog(
+        title = t("protocol_title"),
+        subtitle = t("protocol_judge_sum", formatPoints(totalJudge)),
+        onDismiss = onDismiss,
+        footer = {
+            BigButton(t("ok"), color = Surface2, onClick = onDismiss)
+        },
+    ) {
+        if (totalJudge > 2.8 + 1e-9) {
+            Text(
+                t("protocol_judge_sum", formatPoints(totalJudge)),
+                color = ErrorRed,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(bottom = 6.dp),
+            )
+        }
+        LazyColumn(Modifier.heightIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(record.players, key = { it.seat }) { p ->
+                val pts = record.gameTotalWithoutComp(p)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Surface2)
+                        .clickable { editingPlayerSeat = p.seat }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "${p.seat}. ${p.name}",
+                            color = Color(0xFFEDE7F2),
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 15.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            t(p.role.titleKey) +
+                                (if (p.removedByFoulOrDq) " · −0.8" else "") +
+                                (if (p.ppkOffender) " · ППК −1.0" else ""),
+                            color = factionColor(p.role.faction),
+                            fontSize = 12.sp,
+                        )
                     }
+                    Text(
+                        formatPoints(pts),
+                        color = Gold,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp,
+                    )
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(t("ok"), color = Gold) }
-        },
-    )
+        }
+    }
 
     editingPlayerSeat?.let { seat ->
         val p = record.players.firstOrNull { it.seat == seat } ?: return@let
@@ -609,93 +592,93 @@ private fun EditPlayerProtocolDialog(
 ) {
     val judgeDisabled = (record.isDraw && player.aliveAtEnd) || player.ppkOffender
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Surface1,
-        title = { Text("${player.seat}. ${player.name}", color = Gold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    "${t(player.role.titleKey)} · ${t("st_base")}: ${formatPoints(record.basePoints(player))} · ${t("st_bm")}: ${formatPoints(record.bestMoveBonus(player))}",
-                    color = Muted,
-                    fontSize = 12.sp,
-                )
-                MiniStepperRow(
-                    label = t("proto_judge_bonus"),
-                    valueText = formatPoints(if (judgeDisabled) 0.0 else player.judgeBonus),
-                    canMinus = !judgeDisabled && player.judgeBonus >= 0.09,
-                    canPlus = !judgeDisabled && player.judgeBonus <= 1.41,
-                    onMinus = {
-                        val next = ((player.judgeBonus - 0.1) * 10).roundToInt() / 10.0
-                        onUpdate(player.copy(judgeBonus = next.coerceAtLeast(0.0)))
-                    },
-                    onPlus = {
-                        val next = ((player.judgeBonus + 0.1) * 10).roundToInt() / 10.0
-                        onUpdate(player.copy(judgeBonus = next.coerceAtMost(1.5)))
-                    },
-                )
-                if (judgeDisabled) {
-                    Text(t("proto_judge_blocked"), color = ErrorRed, fontSize = 11.sp)
-                }
-                MiniStepperRow(
-                    label = t("proto_small_penalty"),
-                    valueText = "${player.smallPenalties}",
-                    canMinus = player.smallPenalties > 0,
-                    canPlus = true,
-                    onMinus = { onUpdate(player.copy(smallPenalties = (player.smallPenalties - 1).coerceAtLeast(0))) },
-                    onPlus = { onUpdate(player.copy(smallPenalties = player.smallPenalties + 1)) },
-                )
-                MiniStepperRow(
-                    label = t("proto_large_penalty"),
-                    valueText = "${player.largePenalties}",
-                    canMinus = player.largePenalties > 0,
-                    canPlus = true,
-                    onMinus = { onUpdate(player.copy(largePenalties = (player.largePenalties - 1).coerceAtLeast(0))) },
-                    onPlus = { onUpdate(player.copy(largePenalties = player.largePenalties + 1)) },
-                )
-                MiniStepperRow(
-                    label = t("proto_disc_penalty"),
-                    valueText = formatPoints(player.disciplinaryPenalty),
-                    canMinus = player.disciplinaryPenalty >= 0.09,
-                    canPlus = player.disciplinaryPenalty <= 4.91,
-                    onMinus = {
-                        val next = ((player.disciplinaryPenalty - 0.1) * 10).roundToInt() / 10.0
-                        onUpdate(player.copy(disciplinaryPenalty = next.coerceAtLeast(0.0)))
-                    },
-                    onPlus = {
-                        val next = ((player.disciplinaryPenalty + 0.1) * 10).roundToInt() / 10.0
-                        onUpdate(player.copy(disciplinaryPenalty = next.coerceAtMost(5.0)))
-                    },
-                )
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 40.dp)
-                        .clickable(role = SemanticsRole.Checkbox) {
-                            onUpdate(player.copy(ppkOffender = !player.ppkOffender))
-                        },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(
-                        checked = player.ppkOffender,
-                        onCheckedChange = null,
-                        colors = CheckboxDefaults.colors(checkedColor = Blood),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(t("proto_ppk_offender"), color = Color(0xFFEDE7F2), fontSize = 13.sp)
-                }
+    WideDialog(
+        title = "${player.seat}. ${player.name}",
+        subtitle = "${t(player.role.titleKey)} · ${t("st_base")}: ${formatPoints(record.basePoints(player))} · ${t("st_bm")}: ${formatPoints(record.bestMoveBonus(player))}",
+        onDismiss = onDismiss,
+        footer = {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "${t("st_total")}: ${formatPoints(record.gameTotalWithoutComp(player))}",
                     color = Gold,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
+                    fontSize = 17.sp,
+                    modifier = Modifier.weight(1f),
                 )
+                BigButton(t("ok"), modifier = Modifier.width(120.dp), color = Blood, onClick = onDismiss)
             }
         },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(t("ok"), color = Gold) }
-        },
-    )
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            MiniStepperRow(
+                label = t("proto_judge_bonus"),
+                valueText = formatPoints(if (judgeDisabled) 0.0 else player.judgeBonus),
+                canMinus = !judgeDisabled && player.judgeBonus >= 0.09,
+                canPlus = !judgeDisabled && player.judgeBonus <= 1.41,
+                onMinus = {
+                    val next = ((player.judgeBonus - 0.1) * 10).roundToInt() / 10.0
+                    onUpdate(player.copy(judgeBonus = next.coerceAtLeast(0.0)))
+                },
+                onPlus = {
+                    val next = ((player.judgeBonus + 0.1) * 10).roundToInt() / 10.0
+                    onUpdate(player.copy(judgeBonus = next.coerceAtMost(1.5)))
+                },
+            )
+            if (judgeDisabled) {
+                Text(t("proto_judge_blocked"), color = ErrorRed, fontSize = 12.sp)
+            }
+            MiniStepperRow(
+                label = t("proto_small_penalty"),
+                valueText = "${player.smallPenalties}",
+                canMinus = player.smallPenalties > 0,
+                canPlus = true,
+                onMinus = { onUpdate(player.copy(smallPenalties = (player.smallPenalties - 1).coerceAtLeast(0))) },
+                onPlus = { onUpdate(player.copy(smallPenalties = player.smallPenalties + 1)) },
+            )
+            MiniStepperRow(
+                label = t("proto_large_penalty"),
+                valueText = "${player.largePenalties}",
+                canMinus = player.largePenalties > 0,
+                canPlus = true,
+                onMinus = { onUpdate(player.copy(largePenalties = (player.largePenalties - 1).coerceAtLeast(0))) },
+                onPlus = { onUpdate(player.copy(largePenalties = player.largePenalties + 1)) },
+            )
+            MiniStepperRow(
+                label = t("proto_disc_penalty"),
+                valueText = formatPoints(player.disciplinaryPenalty),
+                canMinus = player.disciplinaryPenalty >= 0.09,
+                canPlus = player.disciplinaryPenalty <= 4.91,
+                onMinus = {
+                    val next = ((player.disciplinaryPenalty - 0.1) * 10).roundToInt() / 10.0
+                    onUpdate(player.copy(disciplinaryPenalty = next.coerceAtLeast(0.0)))
+                },
+                onPlus = {
+                    val next = ((player.disciplinaryPenalty + 0.1) * 10).roundToInt() / 10.0
+                    onUpdate(player.copy(disciplinaryPenalty = next.coerceAtMost(5.0)))
+                },
+            )
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Surface2)
+                    .defaultMinSize(minHeight = 46.dp)
+                    .clickable(role = SemanticsRole.Checkbox) {
+                        onUpdate(player.copy(ppkOffender = !player.ppkOffender))
+                    }
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(
+                    checked = player.ppkOffender,
+                    onCheckedChange = null,
+                    colors = CheckboxDefaults.colors(checkedColor = Blood),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(t("proto_ppk_offender"), color = Color(0xFFEDE7F2), fontSize = 14.sp)
+            }
+        }
+    }
 }
 
 @Composable

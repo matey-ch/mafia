@@ -357,6 +357,29 @@ private val UK = mapOf(
     "proto_large_penalty" to "Великі штрафи (−0.5)",
     "proto_disc_penalty" to "Дисципл. штраф",
     "proto_ppk_offender" to "Винуватець ППК (−1.0)",
+    // UI-покращення
+    "show_rules" to "Показати правила",
+    "hide_rules" to "Сховати правила",
+    "step_label_shoot" to "Стрільба",
+    "step_label_don" to "Дон",
+    "step_label_sheriff" to "Шериф",
+    "step_label_mafia_intro" to "Договірка",
+    "step_label_seating" to "Посадка",
+    "tie_next_revote" to "Буде перестрілка по 30 с між лідерами",
+    "tie_next_raise" to "Повторна нічия — голосуємо за підйом",
+    "tie_next_night" to "Повторна нічия — підйом заборонено, ніч",
+    // UX-покращення
+    "nominated_chip" to "Виставлено: №%d",
+    "night_shoot_next" to "Постріл у №%d",
+    "night_miss_next" to "Промах — далі",
+    "night_skip_check" to "Без перевірки — далі",
+    "night_check_next" to "Далі (№%d)",
+    "night_finish_with" to "Завершити ніч (№%d)",
+    "night_finish_skip" to "Завершити (без перев.)",
+    "seat_unavailable_self" to "мовець",
+    "seat_unavailable_dup" to "вже є",
+    "seat_dead" to "вибув",
+    "raise_progress" to "За: %d · потрібно: %d з %d",
 )
 
 val STRINGS: Map<Lang, Map<String, String>> = mapOf(Lang.UK to UK)

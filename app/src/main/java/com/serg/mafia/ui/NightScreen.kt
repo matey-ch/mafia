@@ -56,46 +56,49 @@ fun NightScreen(vm: GameViewModel) {
     val steps = s.nightSteps
     val step = steps.getOrNull(s.nightStepIndex) ?: return
 
-    val selected = when (step) {
-        NightStepRole.MAFIA_SHOOT -> s.night.mafiaTarget
-        NightStepRole.DON_CHECK -> s.night.donCheck
-        NightStepRole.SHERIFF_CHECK -> s.night.sheriffCheck
-        NightStepRole.FREE_SEATING -> null
-    }
+    val action = s.night.actionFor(step)
+    val selected = action.targetId
 
     val actorDead = when (step) {
+        NightStepRole.BUTTERFLY_RED -> s.aliveHolders(Role.BUTTERFLY_RED).isEmpty()
+        NightStepRole.BUTTERFLY_BLACK -> s.aliveHolders(Role.BUTTERFLY_BLACK).isEmpty()
+        NightStepRole.BUTTERFLY_MAFIA -> s.alivePlayers.none { it.role == Role.BUTTERFLY_MAFIA && !it.promotedToMafia }
         NightStepRole.MAFIA_SHOOT -> s.aliveBlack.isEmpty()
         NightStepRole.DON_CHECK -> s.aliveHolders(Role.DON).isEmpty()
         NightStepRole.SHERIFF_CHECK -> s.aliveHolders(Role.SHERIFF).isEmpty()
+        NightStepRole.DOCTOR_HEAL -> s.aliveHolders(Role.DOCTOR).isEmpty()
+        NightStepRole.AVENGER_KILL -> s.aliveHolders(Role.AVENGER).isEmpty()
         NightStepRole.FREE_SEATING -> false
     }
 
-    val hasChoice = when (step) {
-        NightStepRole.MAFIA_SHOOT -> actorDead || selected != null || s.night.mafiaMissed || s.night.mafiaAir
-        NightStepRole.DON_CHECK -> actorDead || selected != null || s.night.donSkipped || s.night.donAir
-        NightStepRole.SHERIFF_CHECK -> actorDead || selected != null || s.night.sheriffSkipped || s.night.sheriffAir
-        NightStepRole.FREE_SEATING -> true
-    }
+    val actorBlocked = !actorDead && s.isStepBlocked(step)
+    val (_, effectiveBlocked) = s.computeButterflyBlocks()
+
+    val hasChoice = step == NightStepRole.FREE_SEATING || actorDead || actorBlocked || action.hasChoice
 
     val portraitRole = when (step) {
+        NightStepRole.BUTTERFLY_RED -> Role.BUTTERFLY_RED
+        NightStepRole.BUTTERFLY_BLACK -> Role.BUTTERFLY_BLACK
+        NightStepRole.BUTTERFLY_MAFIA -> Role.BUTTERFLY_MAFIA
         NightStepRole.MAFIA_SHOOT -> Role.MAFIA
         NightStepRole.DON_CHECK -> Role.DON
         NightStepRole.SHERIFF_CHECK -> Role.SHERIFF
+        NightStepRole.DOCTOR_HEAL -> Role.DOCTOR
+        NightStepRole.AVENGER_KILL -> Role.AVENGER
         NightStepRole.FREE_SEATING -> null
     }
 
     val nextLabel = when {
         step == NightStepRole.FREE_SEATING -> t("night_to_morning")
-        actorDead -> t("next")
+        actorDead || actorBlocked -> t("next")
         !hasChoice -> t("night_choose_first")
-        step == NightStepRole.MAFIA_SHOOT && s.night.mafiaMissed -> t("night_miss_next")
-        step == NightStepRole.MAFIA_SHOOT && s.night.mafiaAir -> t("night_air_next")
+        step == NightStepRole.MAFIA_SHOOT && action.skipped -> t("night_miss_next")
+        action.skipped -> t("night_overslept_next")
+        action.air -> t("night_air_next")
         step == NightStepRole.MAFIA_SHOOT && selected != null -> t("night_shoot_next", selected + 1)
-        step == NightStepRole.DON_CHECK && s.night.donSkipped -> t("night_overslept_next")
-        step == NightStepRole.DON_CHECK && s.night.donAir -> t("night_air_next")
-        step == NightStepRole.SHERIFF_CHECK && s.night.sheriffSkipped -> t("night_overslept_next")
-        step == NightStepRole.SHERIFF_CHECK && s.night.sheriffAir -> t("night_air_next")
-        selected != null -> t("night_check_next", selected + 1)
+        (step == NightStepRole.DON_CHECK || step == NightStepRole.SHERIFF_CHECK) && selected != null ->
+            t("night_check_next", selected + 1)
+        selected != null -> t("night_action_next", selected + 1)
         else -> t("next")
     }
 
@@ -122,12 +125,19 @@ fun NightScreen(vm: GameViewModel) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             StepIndicatorBar(
-                labels = listOf(
-                    t("step_label_shoot"),
-                    t("step_label_don"),
-                    t("step_label_sheriff"),
-                    t("step_label_seating"),
-                ),
+                labels = steps.map {
+                    when (it) {
+                        NightStepRole.BUTTERFLY_RED -> t("step_label_bf_red")
+                        NightStepRole.BUTTERFLY_BLACK -> t("step_label_bf_black")
+                        NightStepRole.BUTTERFLY_MAFIA -> t("step_label_bf_mafia")
+                        NightStepRole.MAFIA_SHOOT -> t("step_label_shoot")
+                        NightStepRole.DON_CHECK -> t("step_label_don")
+                        NightStepRole.SHERIFF_CHECK -> t("step_label_sheriff")
+                        NightStepRole.DOCTOR_HEAL -> t("step_label_doctor")
+                        NightStepRole.AVENGER_KILL -> t("step_label_avenger")
+                        NightStepRole.FREE_SEATING -> t("step_label_seating")
+                    }
+                },
                 activeIndex = s.nightStepIndex,
             )
             Spacer(Modifier.height(10.dp))
@@ -191,74 +201,38 @@ fun NightScreen(vm: GameViewModel) {
                 }
             } else if (actorDead) {
                 DeadRolePlaceholder(Modifier.fillMaxWidth().height(260.dp))
+            } else if (actorBlocked) {
+                BlockedRolePlaceholder(Modifier.fillMaxWidth().height(260.dp))
             } else {
-                // Спеціальні дії ролі (Промах / У повітря / Проспав)
-                when (step) {
-                    NightStepRole.MAFIA_SHOOT -> {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            NightActionChip(
-                                icon = Icons.Filled.GpsOff,
-                                label = t("mark_miss_short"),
-                                active = s.night.mafiaMissed,
-                                modifier = Modifier.weight(1f),
-                            ) { vm.setMafiaMiss(!s.night.mafiaMissed) }
-                            NightActionChip(
-                                icon = Icons.Filled.Air,
-                                label = t("mark_air"),
-                                active = s.night.mafiaAir,
-                                modifier = Modifier.weight(1f),
-                            ) { vm.setMafiaAir(!s.night.mafiaAir) }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                    }
-                    NightStepRole.DON_CHECK -> {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            NightActionChip(
-                                icon = Icons.Filled.Bedtime,
-                                label = t("mark_overslept"),
-                                active = s.night.donSkipped,
-                                modifier = Modifier.weight(1f),
-                            ) { vm.setDonSpecial(skipped = !s.night.donSkipped, air = false) }
-                            NightActionChip(
-                                icon = Icons.Filled.Air,
-                                label = t("mark_air"),
-                                active = s.night.donAir,
-                                modifier = Modifier.weight(1f),
-                            ) { vm.setDonSpecial(skipped = false, air = !s.night.donAir) }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                    }
-                    NightStepRole.SHERIFF_CHECK -> {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            NightActionChip(
-                                icon = Icons.Filled.Bedtime,
-                                label = t("mark_overslept"),
-                                active = s.night.sheriffSkipped,
-                                modifier = Modifier.weight(1f),
-                            ) { vm.setSheriffSpecial(skipped = !s.night.sheriffSkipped, air = false) }
-                            NightActionChip(
-                                icon = Icons.Filled.Air,
-                                label = t("mark_air"),
-                                active = s.night.sheriffAir,
-                                modifier = Modifier.weight(1f),
-                            ) { vm.setSheriffSpecial(skipped = false, air = !s.night.sheriffAir) }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                    }
-                    NightStepRole.FREE_SEATING -> Unit
+                // Спеціальні дії ролі (Незістріл/Проспав + У повітря)
+                val skipIcon = if (step == NightStepRole.MAFIA_SHOOT) Icons.Filled.GpsOff else Icons.Filled.Bedtime
+                val skipLabel = if (step == NightStepRole.MAFIA_SHOOT) t("mark_miss_short") else t("mark_overslept")
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NightActionChip(
+                        icon = skipIcon,
+                        label = skipLabel,
+                        active = action.skipped,
+                        modifier = Modifier.weight(1f),
+                    ) { vm.setNightSpecial(step, skipped = !action.skipped, air = false) }
+                    NightActionChip(
+                        icon = Icons.Filled.Air,
+                        label = t("mark_air"),
+                        active = action.air,
+                        modifier = Modifier.weight(1f),
+                    ) { vm.setNightSpecial(step, skipped = false, air = !action.air) }
                 }
+                Spacer(Modifier.height(8.dp))
 
-                // Не показуємо ролі всіх підряд:
-                // — біля того, хто прокидається, показуємо його роль;
-                // — біля вибраного для перевірки показуємо ТІЛЬКИ результат перевірки.
+                // Показуємо роль ТІЛЬКИ біля того, хто прокидається,
+                // і результат перевірки ТІЛЬКИ біля вибраного гравця.
                 SeatPickerGrid(
                     players = s.players,
                     isSelected = { it.id == selected },
                     isEnabled = { it.alive },
                     accentColor = when (step) {
-                        NightStepRole.MAFIA_SHOOT -> ErrorRed
-                        NightStepRole.DON_CHECK, NightStepRole.SHERIFF_CHECK -> Gold
-                        NightStepRole.FREE_SEATING -> Gold
+                        NightStepRole.MAFIA_SHOOT, NightStepRole.AVENGER_KILL -> ErrorRed
+                        NightStepRole.DOCTOR_HEAL -> ManiacTeam
+                        else -> Gold
                     },
                     badgeFor = { p ->
                         when {
@@ -270,12 +244,28 @@ fun NightScreen(vm: GameViewModel) {
                             p.id == selected && step == NightStepRole.SHERIFF_CHECK -> {
                                 t(factionKey(p.role.checksAs)) to factionColor(p.role.checksAs)
                             }
-                            step == NightStepRole.MAFIA_SHOOT && p.role.isBlack ->
-                                t(p.role.titleKey) to BlackTeam
+                            step == NightStepRole.MAFIA_SHOOT && p.isActingMafia -> {
+                                val label = when {
+                                    p.id in effectiveBlocked -> t("badge_blocked")
+                                    p.promotedToMafia -> t("badge_promoted_mafia")
+                                    else -> t(p.role.titleKey)
+                                }
+                                label to (if (p.id in effectiveBlocked) Color(0xFFF08CA8) else BlackTeam)
+                            }
+                            step == NightStepRole.BUTTERFLY_RED && p.role == Role.BUTTERFLY_RED ->
+                                t(Role.BUTTERFLY_RED.titleKey) to RedTeamLight
+                            step == NightStepRole.BUTTERFLY_BLACK && p.role == Role.BUTTERFLY_BLACK ->
+                                t(Role.BUTTERFLY_BLACK.titleKey) to BlackTeam
+                            step == NightStepRole.BUTTERFLY_MAFIA && p.role == Role.BUTTERFLY_MAFIA && !p.promotedToMafia ->
+                                t(Role.BUTTERFLY_MAFIA.titleKey) to BlackTeam
                             step == NightStepRole.DON_CHECK && p.role == Role.DON ->
                                 t(Role.DON.titleKey) to BlackTeam
                             step == NightStepRole.SHERIFF_CHECK && p.role == Role.SHERIFF ->
                                 t(Role.SHERIFF.titleKey) to Gold
+                            step == NightStepRole.DOCTOR_HEAL && p.role == Role.DOCTOR ->
+                                t(Role.DOCTOR.titleKey) to ManiacTeam
+                            step == NightStepRole.AVENGER_KILL && p.role == Role.AVENGER ->
+                                t(Role.AVENGER.titleKey) to RedTeamLight
                             else -> null
                         }
                     },
@@ -284,6 +274,34 @@ fun NightScreen(vm: GameViewModel) {
                     },
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun BlockedRolePlaceholder(modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(0xFF3A2230))
+            .border(1.5.dp, Color(0xFFD97C9B), RoundedCornerShape(18.dp))
+            .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                t("role_blocked_night"),
+                color = Color(0xFFFFB5CC),
+                style = MaterialTheme.typography.titleLarge,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                t("role_blocked_night_hint"),
+                color = Color(0xFFE5B8C8),
+                fontSize = 13.sp,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }

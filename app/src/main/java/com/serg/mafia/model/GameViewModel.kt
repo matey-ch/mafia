@@ -34,6 +34,9 @@ class GameViewModel(
     val standings: List<PlayerStanding>
         get() = computeStandings(history)
 
+    val overallStats: List<OverallPlayerStat>
+        get() = computeOverallStats(history)
+
     val currentGameRecord: GameRecord?
         get() = if (s.currentGameId.isNotEmpty()) {
             history.firstOrNull { it.id == s.currentGameId }
@@ -162,8 +165,13 @@ class GameViewModel(
     }
 
     fun shuffleSeats() {
-        val shuffled = s.setup.names.shuffled()
-        s = s.copy(setup = s.setup.copy(names = shuffled))
+        val currentNames = s.setup.seatNames
+        s = s.copy(setup = s.setup.copy(names = currentNames.shuffled()))
+    }
+
+    fun updateSetup(transform: (Setup) -> Setup) {
+        val updated = transform(s.setup).normalized()
+        s = s.copy(setup = updated)
     }
 
     // ------------------------------------------------------------- історія партій і протокол
@@ -175,7 +183,7 @@ class GameViewModel(
         val playerRecords = state.players.map { p ->
             val seat = p.id + 1
             val prev = existingPlayersBySeat[seat]
-            val killedNight2 = p.deathReasonKey == "death_night" && p.deathDay == 2
+            val killedNight2 = !state.setup.nonClassic && p.deathReasonKey == "death_night" && p.deathDay == 2
             val removed = p.deathReasonKey == "death_fouls" || p.deathReasonKey == "death_dq"
             GamePlayerRecord(
                 seat = seat,
@@ -201,10 +209,11 @@ class GameViewModel(
             winner = state.winner,
             isDraw = state.isDraw,
             ppkReason = state.ppkReason,
-            bestMovePlayerName = bmPlayer?.name,
-            bestMovePlayerRole = bmPlayer?.role,
-            bestMoveSeats = state.bestMovePicks.sorted().map { it + 1 },
-            bestMoveBlackHits = state.bestMoveBlackHits,
+            isNonClassic = state.setup.nonClassic,
+            bestMovePlayerName = if (state.setup.nonClassic) null else bmPlayer?.name,
+            bestMovePlayerRole = if (state.setup.nonClassic) null else bmPlayer?.role,
+            bestMoveSeats = if (state.setup.nonClassic) emptyList() else state.bestMovePicks.sorted().map { it + 1 },
+            bestMoveBlackHits = if (state.setup.nonClassic) 0 else state.bestMoveBlackHits,
             players = playerRecords,
             log = state.log,
         )
@@ -247,23 +256,30 @@ class GameViewModel(
 
     // ------------------------------------------------------------- роздача
     fun startDeal() {
+        val effectiveSetup = s.setup.normalized()
+        val names = effectiveSetup.seatNames
         // Автоматично додаємо всі нетипові імена зі столу до списку гравців
-        s.setup.names.forEach { addPlayerToRoster(it) }
+        names.forEach { addPlayerToRoster(it) }
 
-        val roles = s.setup.deal()
-        val players = List(FiimRules.PLAYER_COUNT) { i ->
-            val name = s.setup.names.getOrNull(i).orEmpty().trim().ifBlank { defaultName(i + 1) }
+        val roles = effectiveSetup.deal()
+        val players = List(effectiveSetup.playerCount) { i ->
+            val name = names[i].trim().ifBlank { defaultName(i + 1) }
             Player(id = i, name = name, role = roles[i])
         }
         val initialLog = buildList {
-            add(LogEntry("log_game_started", listOf(players.size)))
+            add(
+                LogEntry(
+                    if (effectiveSetup.nonClassic) "log_game_started_nonclassic" else "log_game_started",
+                    listOf(players.size),
+                ),
+            )
             add(LogEntry("log_roles_header"))
             players.forEach { p ->
                 add(LogEntry("log_deal_role", listOf(p.id + 1, p.name, p.role.titleKey)))
             }
         }
         s = GameState(
-            setup = s.setup,
+            setup = effectiveSetup,
             players = players,
             phase = Phase.DEAL,
             currentGameId = UUID.randomUUID().toString(),
@@ -718,7 +734,7 @@ class GameViewModel(
 
     private fun eliminateByVote(ids: List<Int>) {
         val names = ids.joinToString { s.player(it).name }
-        val st = s.copy(
+        val base = s.copy(
             players = s.players.map {
                 if (it.id in ids) {
                     it.copy(alive = false, deathReasonKey = "death_vote", deathDay = s.dayNumber)
@@ -730,8 +746,9 @@ class GameViewModel(
             lastVotedOutIds = ids,
             log = s.log + LogEntry("log_vote_out", listOf(names)),
         )
+        val st = promoteMafiaButterflyIfNeeded(base)
         val (isOver, winner) = checkWinState(st)
-        // §4.4.13 / §7.9: завжди 1 хвилина останнього слова (роль НЕ розкривається), навіть якщо гра завершилась!
+        // Завжди 1 хвилина останнього слова (роль НЕ розкривається), навіть якщо гра завершилась!
         s = st.copy(
             phase = Phase.LAST_SPEECH,
             lastSpeechQueue = ids,
@@ -743,7 +760,7 @@ class GameViewModel(
         )
     }
 
-    // ------------------------------------------------------------- ніч 2+ (§4.5)
+    // ------------------------------------------------------------- ніч 2+ (§4.5 + некласичні ролі)
     private fun beginNight(base: GameState = s): GameState {
         val nextNight = base.nightNumber + 1
         return base.copy(
@@ -767,6 +784,21 @@ class GameViewModel(
         val n = s.night
         s = s.copy(
             night = when (step) {
+                NightStepRole.BUTTERFLY_RED -> n.copy(
+                    butterflyRedTarget = targetId,
+                    butterflyRedSkipped = if (targetId != null) false else n.butterflyRedSkipped,
+                    butterflyRedAir = if (targetId != null) false else n.butterflyRedAir,
+                )
+                NightStepRole.BUTTERFLY_BLACK -> n.copy(
+                    butterflyBlackTarget = targetId,
+                    butterflyBlackSkipped = if (targetId != null) false else n.butterflyBlackSkipped,
+                    butterflyBlackAir = if (targetId != null) false else n.butterflyBlackAir,
+                )
+                NightStepRole.BUTTERFLY_MAFIA -> n.copy(
+                    butterflyMafiaTarget = targetId,
+                    butterflyMafiaSkipped = if (targetId != null) false else n.butterflyMafiaSkipped,
+                    butterflyMafiaAir = if (targetId != null) false else n.butterflyMafiaAir,
+                )
                 NightStepRole.MAFIA_SHOOT -> n.copy(
                     mafiaTarget = targetId,
                     mafiaMissed = if (targetId != null) false else n.mafiaMissed,
@@ -782,52 +814,75 @@ class GameViewModel(
                     sheriffSkipped = if (targetId != null) false else n.sheriffSkipped,
                     sheriffAir = if (targetId != null) false else n.sheriffAir,
                 )
+                NightStepRole.DOCTOR_HEAL -> n.copy(
+                    doctorTarget = targetId,
+                    doctorSkipped = if (targetId != null) false else n.doctorSkipped,
+                    doctorAir = if (targetId != null) false else n.doctorAir,
+                )
+                NightStepRole.AVENGER_KILL -> n.copy(
+                    avengerTarget = targetId,
+                    avengerSkipped = if (targetId != null) false else n.avengerSkipped,
+                    avengerAir = if (targetId != null) false else n.avengerAir,
+                )
                 NightStepRole.FREE_SEATING -> n
             },
         )
     }
 
-    fun setMafiaMiss(miss: Boolean) {
-        s = s.copy(
-            night = s.night.copy(
-                mafiaMissed = miss,
-                mafiaAir = if (miss) false else s.night.mafiaAir,
-                mafiaTarget = if (miss) null else s.night.mafiaTarget,
-            ),
-        )
-    }
-
-    fun setMafiaAir(air: Boolean) {
-        s = s.copy(
-            night = s.night.copy(
-                mafiaAir = air,
-                mafiaMissed = if (air) false else s.night.mafiaMissed,
-                mafiaTarget = if (air) null else s.night.mafiaTarget,
-            ),
-        )
-    }
-
-    fun setDonSpecial(skipped: Boolean = false, air: Boolean = false) {
+    fun setNightSpecial(step: NightStepRole, skipped: Boolean = false, air: Boolean = false) {
         val clearTarget = skipped || air
+        val n = s.night
         s = s.copy(
-            night = s.night.copy(
-                donSkipped = skipped,
-                donAir = air,
-                donCheck = if (clearTarget) null else s.night.donCheck,
-            ),
+            night = when (step) {
+                NightStepRole.BUTTERFLY_RED -> n.copy(
+                    butterflyRedSkipped = skipped,
+                    butterflyRedAir = air,
+                    butterflyRedTarget = if (clearTarget) null else n.butterflyRedTarget,
+                )
+                NightStepRole.BUTTERFLY_BLACK -> n.copy(
+                    butterflyBlackSkipped = skipped,
+                    butterflyBlackAir = air,
+                    butterflyBlackTarget = if (clearTarget) null else n.butterflyBlackTarget,
+                )
+                NightStepRole.BUTTERFLY_MAFIA -> n.copy(
+                    butterflyMafiaSkipped = skipped,
+                    butterflyMafiaAir = air,
+                    butterflyMafiaTarget = if (clearTarget) null else n.butterflyMafiaTarget,
+                )
+                NightStepRole.MAFIA_SHOOT -> n.copy(
+                    mafiaMissed = skipped,
+                    mafiaAir = air,
+                    mafiaTarget = if (clearTarget) null else n.mafiaTarget,
+                )
+                NightStepRole.DON_CHECK -> n.copy(
+                    donSkipped = skipped,
+                    donAir = air,
+                    donCheck = if (clearTarget) null else n.donCheck,
+                )
+                NightStepRole.SHERIFF_CHECK -> n.copy(
+                    sheriffSkipped = skipped,
+                    sheriffAir = air,
+                    sheriffCheck = if (clearTarget) null else n.sheriffCheck,
+                )
+                NightStepRole.DOCTOR_HEAL -> n.copy(
+                    doctorSkipped = skipped,
+                    doctorAir = air,
+                    doctorTarget = if (clearTarget) null else n.doctorTarget,
+                )
+                NightStepRole.AVENGER_KILL -> n.copy(
+                    avengerSkipped = skipped,
+                    avengerAir = air,
+                    avengerTarget = if (clearTarget) null else n.avengerTarget,
+                )
+                NightStepRole.FREE_SEATING -> n
+            },
         )
     }
 
-    fun setSheriffSpecial(skipped: Boolean = false, air: Boolean = false) {
-        val clearTarget = skipped || air
-        s = s.copy(
-            night = s.night.copy(
-                sheriffSkipped = skipped,
-                sheriffAir = air,
-                sheriffCheck = if (clearTarget) null else s.night.sheriffCheck,
-            ),
-        )
-    }
+    fun setMafiaMiss(miss: Boolean) = setNightSpecial(NightStepRole.MAFIA_SHOOT, skipped = miss, air = false)
+    fun setMafiaAir(air: Boolean) = setNightSpecial(NightStepRole.MAFIA_SHOOT, skipped = false, air = air)
+    fun setDonSpecial(skipped: Boolean = false, air: Boolean = false) = setNightSpecial(NightStepRole.DON_CHECK, skipped, air)
+    fun setSheriffSpecial(skipped: Boolean = false, air: Boolean = false) = setNightSpecial(NightStepRole.SHERIFF_CHECK, skipped, air)
 
     fun nightNext() {
         val next = s.nightStepIndex + 1
@@ -842,11 +897,13 @@ class GameViewModel(
         }
         val votedIds = s.lastVotedOutIds
         val restoredPlayers = if (votedIds.isNotEmpty()) {
-            s.players.map {
+            val revived = s.players.map {
                 if (it.id in votedIds && it.deathReasonKey == "death_vote" && it.deathDay == s.dayNumber) {
                     it.copy(alive = true, deathReasonKey = null, deathDay = 0)
                 } else it
             }
+            val originalMafiaAlive = revived.any { it.alive && (it.role == Role.MAFIA || it.role == Role.DON) }
+            if (originalMafiaAlive) revived.map { if (it.promotedToMafia) it.copy(promotedToMafia = false) else it } else revived
         } else s.players
         val base = s.copy(
             players = restoredPlayers,
@@ -880,40 +937,116 @@ class GameViewModel(
 
     private fun resolveNight(): GameState {
         val n = s.night
-        val killedId = if (!n.mafiaMissed && !n.mafiaAir && s.aliveBlack.isNotEmpty()) n.mafiaTarget else null
+        val (blockedButterflies, effectiveBlocked) = s.computeButterflyBlocks()
+
+        val mafiaAllBlocked = s.aliveBlack.isNotEmpty() && s.aliveBlack.all { it.id in effectiveBlocked }
+        val mafiaKillId = if (!mafiaAllBlocked && !n.mafiaMissed && !n.mafiaAir && s.aliveBlack.isNotEmpty()) {
+            n.mafiaTarget
+        } else null
+
+        val avengerAlive = s.aliveHolders(Role.AVENGER).firstOrNull()
+        val avengerBlocked = avengerAlive != null && avengerAlive.id in effectiveBlocked
+        val avengerKillId = if (avengerAlive != null && !avengerBlocked && !n.avengerSkipped && !n.avengerAir) {
+            n.avengerTarget
+        } else null
+
+        val doctorAlive = s.aliveHolders(Role.DOCTOR).firstOrNull()
+        val doctorBlocked = doctorAlive != null && doctorAlive.id in effectiveBlocked
+        val healedId = if (doctorAlive != null && !doctorBlocked && !n.doctorSkipped && !n.doctorAir) {
+            n.doctorTarget
+        } else null
+
+        val rawKills = listOfNotNull(mafiaKillId, avengerKillId).distinct()
+        val killedIds = rawKills.filter { it != healedId }
+        val savedId = rawKills.firstOrNull { it == healedId }
 
         val sheriffAlive = s.aliveHolders(Role.SHERIFF).firstOrNull()
-        val sheriffResult = if (sheriffAlive != null && !n.sheriffSkipped && !n.sheriffAir && n.sheriffCheck != null) {
+        val sheriffBlocked = sheriffAlive != null && sheriffAlive.id in effectiveBlocked
+        val sheriffResult = if (sheriffAlive != null && !sheriffBlocked && !n.sheriffSkipped && !n.sheriffAir && n.sheriffCheck != null) {
             val target = s.player(n.sheriffCheck)
             target.id to target.role.checksAs
         } else null
 
         val donAlive = s.aliveHolders(Role.DON).firstOrNull()
-        val donCheckTarget = if (donAlive != null && !n.donSkipped && !n.donAir) s.playerOrNull(n.donCheck) else null
+        val donBlocked = donAlive != null && donAlive.id in effectiveBlocked
+        val donCheckTarget = if (donAlive != null && !donBlocked && !n.donSkipped && !n.donAir) {
+            s.playerOrNull(n.donCheck)
+        } else null
         val donFound = donCheckTarget != null && donCheckTarget.role == Role.SHERIFF
 
-        val players = if (killedId != null) {
+        val playersAfterKills = if (killedIds.isNotEmpty()) {
             s.players.map {
-                if (it.id == killedId) {
+                if (it.id in killedIds) {
                     it.copy(alive = false, deathReasonKey = "death_night", deathDay = s.nightNumber)
                 } else it
             }
         } else s.players
 
-        val newIdleCount = if (killedId == null && players.count { it.alive } == s.nightStartAliveCount) {
+        val newIdleCount = if (killedIds.isEmpty() && playersAfterKills.count { it.alive } == s.nightStartAliveCount) {
             s.idleNightCount + 1
         } else {
             0
         }
 
         val logLines = buildList {
-            when {
-                n.mafiaAir -> add(LogEntry("log_mafia_air", listOf(s.nightNumber)))
-                killedId == null -> add(LogEntry("log_no_victims", listOf(s.nightNumber)))
-                else -> add(LogEntry("log_killed", listOf(s.nightNumber, s.player(killedId).name)))
+            // Лог дій метеликів (некласичний режим)
+            blockedButterflies.sorted().forEach { bid ->
+                val bp = s.player(bid)
+                add(LogEntry("log_butterfly_mutual_block", listOf(bp.role.titleKey, bp.id + 1, bp.name)))
             }
+            s.players.filter { it.alive && it.isActingButterfly && it.id !in blockedButterflies }.forEach { bp ->
+                val act = when (bp.role) {
+                    Role.BUTTERFLY_RED -> n.actionFor(NightStepRole.BUTTERFLY_RED)
+                    Role.BUTTERFLY_BLACK -> n.actionFor(NightStepRole.BUTTERFLY_BLACK)
+                    Role.BUTTERFLY_MAFIA -> n.actionFor(NightStepRole.BUTTERFLY_MAFIA)
+                    else -> SingleNightAction()
+                }
+                when {
+                    act.skipped -> add(LogEntry("log_role_skipped", listOf(bp.role.titleKey)))
+                    act.air -> add(LogEntry("log_role_air", listOf(bp.role.titleKey)))
+                    act.targetId != null -> {
+                        val tp = s.player(act.targetId)
+                        add(LogEntry("log_butterfly_block", listOf(bp.role.titleKey, tp.id + 1, tp.name)))
+                    }
+                }
+            }
+            // Мафія
+            when {
+                mafiaAllBlocked -> add(LogEntry("log_role_blocked", listOf(Role.MAFIA.titleKey)))
+                n.mafiaAir -> add(LogEntry("log_mafia_air", listOf(s.nightNumber)))
+                mafiaKillId == null -> add(LogEntry("log_no_victims", listOf(s.nightNumber)))
+                mafiaKillId == healedId -> add(LogEntry("log_doctor_saved", listOf(mafiaKillId + 1, s.player(mafiaKillId).name)))
+                else -> add(LogEntry("log_killed", listOf(s.nightNumber, s.player(mafiaKillId).name)))
+            }
+            // Месник (маніяк)
+            if (avengerAlive != null) {
+                when {
+                    avengerBlocked -> add(LogEntry("log_role_blocked", listOf(Role.AVENGER.titleKey)))
+                    n.avengerSkipped -> add(LogEntry("log_role_skipped", listOf(Role.AVENGER.titleKey)))
+                    n.avengerAir -> add(LogEntry("log_role_air", listOf(Role.AVENGER.titleKey)))
+                    avengerKillId != null && avengerKillId == healedId -> {
+                        if (savedId != mafiaKillId) {
+                            add(LogEntry("log_doctor_saved", listOf(avengerKillId + 1, s.player(avengerKillId).name)))
+                        }
+                    }
+                    avengerKillId != null -> add(LogEntry("log_avenger_killed", listOf(avengerKillId + 1, s.player(avengerKillId).name)))
+                }
+            }
+            // Лікар
+            if (doctorAlive != null) {
+                when {
+                    doctorBlocked -> add(LogEntry("log_role_blocked", listOf(Role.DOCTOR.titleKey)))
+                    n.doctorSkipped -> add(LogEntry("log_role_skipped", listOf(Role.DOCTOR.titleKey)))
+                    n.doctorAir -> add(LogEntry("log_role_air", listOf(Role.DOCTOR.titleKey)))
+                    healedId != null && savedId == null -> {
+                        add(LogEntry("log_doctor_heal", listOf(healedId + 1, s.player(healedId).name)))
+                    }
+                }
+            }
+            // Дон
             if (donAlive != null) {
                 when {
+                    donBlocked -> add(LogEntry("log_role_blocked", listOf(Role.DON.titleKey)))
                     n.donSkipped -> add(LogEntry("log_don_skipped"))
                     n.donAir -> add(LogEntry("log_don_air"))
                     donCheckTarget != null -> add(
@@ -924,8 +1057,10 @@ class GameViewModel(
                     )
                 }
             }
+            // Шериф
             if (sheriffAlive != null) {
                 when {
+                    sheriffBlocked -> add(LogEntry("log_role_blocked", listOf(Role.SHERIFF.titleKey)))
                     n.sheriffSkipped -> add(LogEntry("log_sheriff_skipped"))
                     n.sheriffAir -> add(LogEntry("log_sheriff_air"))
                     sheriffResult != null -> {
@@ -941,19 +1076,23 @@ class GameViewModel(
             }
         }
 
-        val updated = s.copy(
-            players = players,
-            lastNight = NightOutcome(
-                killedId = killedId,
-                sheriffResult = sheriffResult,
-                donFoundSheriff = donFound,
+        val updated = promoteMafiaButterflyIfNeeded(
+            s.copy(
+                players = playersAfterKills,
+                lastNight = NightOutcome(
+                    killedIds = killedIds,
+                    healedId = healedId,
+                    sheriffResult = sheriffResult,
+                    donFoundSheriff = donFound,
+                    blockedIds = effectiveBlocked,
+                ),
+                idleNightCount = newIdleCount,
+                log = s.log + logLines,
             ),
-            idleNightCount = newIdleCount,
-            log = s.log + logLines,
         )
 
         // §7.7: 3 ночі поспіль без зміни кількості живих → нічия
-        if (killedId == null && newIdleCount >= FiimRules.DRAW_IDLE_NIGHTS) {
+        if (killedIds.isEmpty() && newIdleCount >= FiimRules.DRAW_IDLE_NIGHTS) {
             val drawn = updated.copy(
                 phase = Phase.GAME_OVER,
                 winner = null,
@@ -966,15 +1105,16 @@ class GameViewModel(
 
         val (_, winner) = checkWinState(updated)
 
-        // §4.5.9 / §7.10: найкращий хід тільки у 2-гу ніч і якщо до цього вибуло < 2 гравців
-        val eligibleBestMove = killedId != null &&
+        // §4.5.9 / §7.10: найкращий хід ТІЛЬКИ в класичному режимі, 2-га ніч, < 2 вибулих
+        val eligibleBestMove = !s.setup.nonClassic &&
+            killedIds.size == 1 &&
             s.nightNumber == 2 &&
             s.removedBeforeNight2 < 2
 
         return if (eligibleBestMove) {
             updated.copy(
                 phase = Phase.BEST_MOVE,
-                bestMovePlayerId = killedId,
+                bestMovePlayerId = killedIds.first(),
                 bestMovePicks = emptyList(),
                 winner = winner,
             )
@@ -1025,14 +1165,14 @@ class GameViewModel(
     // ------------------------------------------------------------- ранок
     fun startDay() {
         if (s.phase != Phase.MORNING) return
-        val killedId = s.lastNight.killedId
+        val killedIds = s.lastNight.killedIds
         val (isOver, winner) = checkWinState(s)
-        if (killedId != null) {
+        if (killedIds.isNotEmpty()) {
             s = s.copy(
                 phase = Phase.LAST_SPEECH,
-                lastSpeechQueue = listOf(killedId),
+                lastSpeechQueue = killedIds,
                 lastSpeechIndex = 0,
-                speakerId = killedId,
+                speakerId = killedIds.first(),
                 afterLastSpeech = if (isOver) AfterLastSpeech.GAME_OVER else AfterLastSpeech.START_DAY,
                 lastSpeechSourcePhase = Phase.MORNING,
                 winner = winner,
@@ -1052,13 +1192,15 @@ class GameViewModel(
     }
 
     private fun reviveNightVictimAndBack() {
-        val killedId = s.lastNight.killedId
-        val restoredPlayers = if (killedId != null) {
-            s.players.map {
-                if (it.id == killedId && it.deathReasonKey == "death_night" && it.deathDay == s.nightNumber) {
+        val killedIds = s.lastNight.killedIds
+        val restoredPlayers = if (killedIds.isNotEmpty()) {
+            val revived = s.players.map {
+                if (it.id in killedIds && it.deathReasonKey == "death_night" && it.deathDay == s.nightNumber) {
                     it.copy(alive = true, deathReasonKey = null, deathDay = 0)
                 } else it
             }
+            val originalMafiaAlive = revived.any { it.alive && (it.role == Role.MAFIA || it.role == Role.DON) }
+            if (originalMafiaAlive) revived.map { if (it.promotedToMafia) it.copy(promotedToMafia = false) else it } else revived
         } else s.players
         s = s.copy(
             players = restoredPlayers,
@@ -1231,6 +1373,7 @@ class GameViewModel(
             return
         }
 
+        st = promoteMafiaButterflyIfNeeded(st)
         val (isOver, winner) = checkWinState(st)
         if (isOver) {
             s = enterGameOver(st, winner)
@@ -1301,11 +1444,24 @@ class GameViewModel(
         saveCurrentGameRecord(finished)
     }
 
-    // ------------------------------------------------------------- перемога (§1.4)
+    // ------------------------------------------------------------- промоушн метелика-мафіозі та перемога
+    private fun promoteMafiaButterflyIfNeeded(state: GameState): GameState {
+        val hasActingMafia = state.players.any { it.alive && it.isActingMafia }
+        if (hasActingMafia) return state
+        val candidate = state.players.firstOrNull { it.alive && it.role == Role.BUTTERFLY_MAFIA && !it.promotedToMafia }
+            ?: return state
+        return state.copy(
+            players = state.players.map {
+                if (it.id == candidate.id) it.copy(promotedToMafia = true) else it
+            },
+            log = state.log + LogEntry("log_butterfly_promoted", listOf(candidate.id + 1, candidate.name)),
+        )
+    }
+
     private fun checkWinState(state: GameState): Pair<Boolean, Faction?> {
         val alive = state.players.filter { it.alive }
-        val black = alive.count { it.role.isBlack }
-        val red = alive.size - black
+        val black = alive.count { it.countsAsBlackInBalance }
+        val red = alive.count { it.countsAsRedInBalance }
         val winner = when {
             red > 0 && black == 0 -> Faction.RED
             black > 0 && black >= red -> Faction.BLACK

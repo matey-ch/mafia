@@ -636,4 +636,159 @@ class GameLogicTest {
         assertEquals(60, memStore.t.day1SpeechSeconds)
         assertEquals(30, memStore.t.freeSeatingSeconds)
     }
+
+    @Test
+    fun `некласичні налаштування тримають Дона=1, мафію до половини і мирних останніми`() {
+        val vm = GameViewModel()
+        vm.updateSetup {
+            it.copy(
+                nonClassic = true,
+                totalPlayers = 12,
+                mafiaCount = 99, // має обрізатись до 6 (половина від 12)
+                hasSheriff = true,
+                hasDoctor = true,
+                hasAvenger = true,
+                hasButterflyRed = true,
+                hasButterflyBlack = true,
+                hasButterflyMafia = true,
+            )
+        }
+        val st = vm.s.setup
+        assertEquals(12, st.playerCount)
+        assertEquals(1, st.roleCounts[Role.DON])
+        assertEquals(5, st.activeMafiaCount) // 12 - (1+1+1+1+1+1+1) = 5 максимум при 7 спецролях
+        assertEquals(Role.CIVILIAN, st.roleCounts.keys.last())
+        assertEquals(0, st.civilianCount)
+
+        // Додавання 2 мирних збільшує стіл до 14
+        vm.updateSetup { it.copy(totalPlayers = it.fixedNonCivCount + 2) }
+        assertEquals(14, vm.s.setup.playerCount)
+        assertEquals(2, vm.s.setup.civilianCount)
+    }
+
+    @Test
+    fun `симетричне блокування метеликів не залежить від порядку прокидання`() {
+        val players = listOf(
+            com.serg.mafia.model.Player(0, "Ч.мет", Role.BUTTERFLY_RED),
+            com.serg.mafia.model.Player(1, "Чр.мет", Role.BUTTERFLY_BLACK),
+            com.serg.mafia.model.Player(2, "Шериф", Role.SHERIFF),
+            com.serg.mafia.model.Player(3, "Дон", Role.DON),
+        )
+        // Кейс 1: Ч.мет -> Чр.мет, Чр.мет -> Шериф ⇒ Чр.мет заблокована, Шериф НЕ заблокований!
+        val g1 = com.serg.mafia.model.GameState(
+            setup = com.serg.mafia.model.Setup(nonClassic = true),
+            players = players,
+            night = com.serg.mafia.model.NightActions(
+                butterflyRedTarget = 1,
+                butterflyBlackTarget = 2,
+            ),
+        )
+        val (blockedBf1, eff1) = g1.computeButterflyBlocks()
+        assertEquals(setOf(1), blockedBf1)
+        assertEquals(setOf(1), eff1)
+        assertFalse(g1.isStepBlocked(NightStepRole.SHERIFF_CHECK))
+
+        // Кейс 2: взаємний блок Ч.мет -> Чр.мет і Чр.мет -> Ч.мет ⇒ обидві не спрацьовують!
+        val g2 = g1.copy(
+            night = com.serg.mafia.model.NightActions(
+                butterflyRedTarget = 1,
+                butterflyBlackTarget = 0,
+            ),
+        )
+        val (blockedBf2, eff2) = g2.computeButterflyBlocks()
+        assertEquals(setOf(0, 1), blockedBf2)
+        assertTrue(eff2.isEmpty())
+    }
+
+    @Test
+    fun `лікар рятує, месник вбиває, а метелик-мафіозі стає мафією коли всі мафії вибули`() {
+        val vm = GameViewModel()
+        vm.updateSetup {
+            it.copy(
+                nonClassic = true,
+                totalPlayers = 8,
+                mafiaCount = 0, // лише 1 Дон
+                hasSheriff = true,
+                hasDoctor = true,
+                hasAvenger = true,
+                hasButterflyRed = false,
+                hasButterflyBlack = true,
+                hasButterflyMafia = true,
+            )
+        }
+        vm.startDeal()
+        vm.finishDeal()
+        vm.finishFirstNight()
+
+        // Знаходимо Дона і голосуємо його в 1-й день → метелик-мафіозі має стати мафією, чорні НЕ програють!
+        val don = vm.s.players.first { it.role == Role.DON }
+        val bfMafia = vm.s.players.first { it.role == Role.BUTTERFLY_MAFIA }
+        val voter1 = vm.s.alivePlayers.first { it.id != don.id }
+        val voter2 = vm.s.alivePlayers.first { it.id != don.id && it.id != voter1.id }
+        val otherCiv = vm.s.alivePlayers.first { it.id != don.id && it.role == Role.CIVILIAN }
+        vm.nominate(voter1.id, don.id)
+        vm.nominate(voter2.id, otherCiv.id)
+        vm.finishDaySpeeches()
+        vm.setVote(don.id, vm.s.alivePlayers.size - 1)
+        vm.setVote(otherCiv.id, 1)
+        vm.submitVote()
+
+        assertTrue(vm.s.player(bfMafia.id).promotedToMafia)
+        assertTrue(vm.s.player(bfMafia.id).isActingMafia)
+        assertFalse(vm.s.player(bfMafia.id).isActingButterfly)
+        assertNull(vm.s.winner) // чорні ще живі через промоушн!
+        vm.finishLastSpeech()
+
+        // Вночі промотована метелик-мафіозі стріляє в target1, Месник у target2, Лікар лікує target1 → помирає ЛИШЕ target2!
+        assertEquals(Phase.NIGHT, vm.s.phase)
+        val targets = vm.s.alivePlayers.filter { it.role == Role.CIVILIAN }
+        val savedTarget = targets[0]
+        val avengerTarget = targets[1]
+        vm.chooseNightTarget(NightStepRole.MAFIA_SHOOT, savedTarget.id)
+        vm.chooseNightTarget(NightStepRole.DOCTOR_HEAL, savedTarget.id)
+        vm.chooseNightTarget(NightStepRole.AVENGER_KILL, avengerTarget.id)
+        vm.setNightSpecial(NightStepRole.BUTTERFLY_BLACK, skipped = true)
+        vm.setNightSpecial(NightStepRole.SHERIFF_CHECK, skipped = true)
+        repeat(vm.s.nightSteps.size) { vm.nightNext() }
+
+        assertEquals(Phase.MORNING, vm.s.phase)
+        assertEquals(listOf(avengerTarget.id), vm.s.lastNight.killedIds)
+        assertTrue(vm.s.player(savedTarget.id).alive)
+        assertFalse(vm.s.player(avengerTarget.id).alive)
+    }
+
+    @Test
+    fun `некласичні ігри не нараховують бали ФІІМ але йдуть у загальну статистику`() {
+        val classic = com.serg.mafia.model.GameRecord(
+            id = "c1",
+            timestampMs = 1L,
+            winner = Faction.RED,
+            isDraw = false,
+            ppkReason = false,
+            isNonClassic = false,
+            players = listOf(com.serg.mafia.model.GamePlayerRecord(1, "Олег", Role.CIVILIAN, true, 0)),
+            log = emptyList(),
+        )
+        val nonClassic = com.serg.mafia.model.GameRecord(
+            id = "nc1",
+            timestampMs = 2L,
+            winner = Faction.RED,
+            isDraw = false,
+            ppkReason = false,
+            isNonClassic = true,
+            players = listOf(com.serg.mafia.model.GamePlayerRecord(1, "Олег", Role.AVENGER, true, 0)),
+            log = emptyList(),
+        )
+        val standings = com.serg.mafia.model.computeStandings(listOf(classic, nonClassic))
+        assertEquals(1, standings.size)
+        assertEquals(1, standings[0].games) // тільки класична!
+        assertEquals(1.3, standings[0].totalPoints, 1e-9)
+
+        val stats = com.serg.mafia.model.computeOverallStats(listOf(classic, nonClassic))
+        assertEquals(1, stats.size)
+        assertEquals(2, stats[0].games) // обидві!
+        assertEquals(1, stats[0].classicGames)
+        assertEquals(1, stats[0].nonClassicGames)
+        assertEquals(100, stats[0].winRatePercent)
+    }
 }

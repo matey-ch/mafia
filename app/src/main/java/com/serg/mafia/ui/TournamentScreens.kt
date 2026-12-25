@@ -262,82 +262,187 @@ fun RosterDialog(vm: GameViewModel, onDismiss: () -> Unit) {
     }
 }
 
-/** Турнірна таблиця за офіційними правилами ФІІМ (§8.1–§8.8). */
+/** Турнірна таблиця: вкладка 1 — бали ФІІМ (тільки класика), вкладка 2 — статистика за всі ігри. */
 @Composable
 fun StandingsDialog(vm: GameViewModel, onDismiss: () -> Unit) {
-    val rows = vm.standings
-    var selected by remember { mutableStateOf<PlayerStanding?>(null) }
+    val classicRows = vm.standings
+    val allRows = vm.overallStats
+    var showAll by remember { mutableStateOf(false) }
+    var selectedClassic by remember { mutableStateOf<PlayerStanding?>(null) }
+    var selectedStat by remember { mutableStateOf<com.serg.mafia.model.OverallPlayerStat?>(null) }
 
     WideDialog(
         title = t("standings_title"),
-        subtitle = t("standings_hint"),
+        subtitle = if (showAll) t("stats_hint") else t("standings_hint"),
         onDismiss = onDismiss,
         footer = {
             BigButton(t("close"), color = Surface2, onClick = onDismiss)
         },
     ) {
-        if (rows.isEmpty()) {
-            Text(t("standings_empty"), color = Muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp))
-        } else {
-            LazyColumn(Modifier.heightIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                itemsIndexed(rows, key = { _, r -> r.name }) { idx, r ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (idx == 0) Gold.copy(alpha = 0.14f) else Surface2)
-                            .clickable { selected = r }
-                            .padding(horizontal = 12.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(bottom = 10.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Surface2)
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (!showAll) Gold else Color.Transparent)
+                    .clickable { showAll = false }
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    t("tab_classic_points"),
+                    color = if (!showAll) Ink else Muted,
+                    fontWeight = if (!showAll) FontWeight.Bold else FontWeight.Medium,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                )
+            }
+            Box(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (showAll) Gold else Color.Transparent)
+                    .clickable { showAll = true }
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    t("tab_all_stats"),
+                    color = if (showAll) Ink else Muted,
+                    fontWeight = if (showAll) FontWeight.Bold else FontWeight.Medium,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                )
+            }
+        }
+
+        if (!showAll) {
+            if (classicRows.isEmpty()) {
+                Text(t("standings_empty"), color = Muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp))
+            } else {
+                LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    itemsIndexed(classicRows, key = { _, r -> r.name }) { idx, r ->
+                        Row(
                             Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .background(if (idx < 3) Gold.copy(alpha = 0.25f) else Surface1),
-                            contentAlignment = Alignment.Center,
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (idx == 0) Gold.copy(alpha = 0.14f) else Surface2)
+                                .clickable { selectedClassic = r }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            Box(
+                                Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(if (idx < 3) Gold.copy(alpha = 0.25f) else Surface1),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    "${idx + 1}",
+                                    color = if (idx < 3) Gold else Muted,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    r.name,
+                                    color = Color(0xFFEDE7F2),
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 15.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    t("standings_row_sub", r.games, r.wins, r.losses, r.draws),
+                                    color = Muted,
+                                    fontSize = 12.sp,
+                                )
+                            }
                             Text(
-                                "${idx + 1}",
-                                color = if (idx < 3) Gold else Muted,
-                                fontSize = 13.sp,
+                                formatPoints(r.totalPoints),
+                                color = Gold,
                                 fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp,
                             )
                         }
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
+                    }
+                }
+            }
+        } else {
+            if (allRows.isEmpty()) {
+                Text(t("stats_empty"), color = Muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp))
+            } else {
+                LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    itemsIndexed(allRows, key = { _, r -> r.name }) { idx, r ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (idx == 0) Gold.copy(alpha = 0.14f) else Surface2)
+                                .clickable { selectedStat = r }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(if (idx < 3) Gold.copy(alpha = 0.25f) else Surface1),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    "${idx + 1}",
+                                    color = if (idx < 3) Gold else Muted,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    r.name,
+                                    color = Color(0xFFEDE7F2),
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 15.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    t("stats_row_sub", r.classicGames, r.nonClassicGames, r.wins, r.losses, r.draws),
+                                    color = Muted,
+                                    fontSize = 11.sp,
+                                )
+                            }
                             Text(
-                                r.name,
-                                color = Color(0xFFEDE7F2),
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 15.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                t("standings_row_sub", r.games, r.wins, r.losses, r.draws),
-                                color = Muted,
-                                fontSize = 12.sp,
+                                t("stats_winrate", r.winRatePercent),
+                                color = ManiacTeam,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 17.sp,
                             )
                         }
-                        Text(
-                            formatPoints(r.totalPoints),
-                            color = Gold,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp,
-                        )
                     }
                 }
             }
         }
     }
 
-    selected?.let { r ->
+    selectedClassic?.let { r ->
         WideDialog(
             title = r.name,
-            onDismiss = { selected = null },
+            onDismiss = { selectedClassic = null },
             footer = {
-                BigButton(t("ok"), color = Surface2, onClick = { selected = null })
+                BigButton(t("ok"), color = Surface2, onClick = { selectedClassic = null })
             },
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -350,6 +455,25 @@ fun StandingsDialog(vm: GameViewModel, onDismiss: () -> Unit) {
                 StatLine(t("st_penalties"), if (r.penaltiesTotal > 0) "-${formatPoints(r.penaltiesTotal)}" else "0.0", ErrorRed)
                 StatLine(t("st_don_sheriff_wins"), "${r.winsAsDonOrSheriff}")
                 StatLine(t("st_night1_kills"), "${r.firstNightKillsAsRed}")
+            }
+        }
+    }
+
+    selectedStat?.let { r ->
+        WideDialog(
+            title = r.name,
+            onDismiss = { selectedStat = null },
+            footer = {
+                BigButton(t("ok"), color = Surface2, onClick = { selectedStat = null })
+            },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                StatLine(t("st_games"), "${r.games} (${r.wins}/${r.losses}/${r.draws})")
+                StatLine(t("badge_classic"), "${r.classicGames}", Gold)
+                StatLine(t("badge_nonclassic"), "${r.nonClassicGames}", Moon)
+                StatLine(t("stats_detail_win_red"), "${r.winsRed}", RedTeamLight)
+                StatLine(t("stats_detail_win_black"), "${r.winsBlack}", BlackTeam)
+                StatLine(t("tab_all_stats"), t("stats_winrate", r.winRatePercent), ManiacTeam)
             }
         }
     }
@@ -465,14 +589,29 @@ fun HistoryDialog(vm: GameViewModel, onDismiss: () -> Unit) {
                         Column(Modifier.padding(12.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
-                                    Text(title, color = color, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                                    Text(formatDate(rec.timestampMs), color = Muted, fontSize = 12.sp)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(title, color = color, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                        Text(
+                                            if (rec.isNonClassic) t("badge_nonclassic") else t("badge_classic"),
+                                            color = if (rec.isNonClassic) Moon else Gold,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background((if (rec.isNonClassic) Moon else Gold).copy(alpha = 0.16f))
+                                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                    Text(formatDate(rec.timestampMs) + " · " + rec.players.size, color = Muted, fontSize = 12.sp)
                                 }
                                 IconButton(onClick = { deleteConfirm = rec }) {
                                     Icon(Icons.Filled.Delete, contentDescription = t("remove"), tint = ErrorRed, modifier = Modifier.size(20.dp))
                                 }
                             }
-                            if (rec.bestMovePlayerName != null && rec.bestMoveSeats.isNotEmpty()) {
+                            if (!rec.isNonClassic && rec.bestMovePlayerName != null && rec.bestMoveSeats.isNotEmpty()) {
                                 Spacer(Modifier.height(2.dp))
                                 Text(
                                     t("history_bm", rec.bestMovePlayerName, rec.bestMoveSeats.joinToString()),
@@ -483,7 +622,9 @@ fun HistoryDialog(vm: GameViewModel, onDismiss: () -> Unit) {
                             Spacer(Modifier.height(8.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 GhostButton(t("history_log_btn"), Modifier.weight(1f)) { openLog = rec }
-                                GhostButton(t("protocol_btn"), Modifier.weight(1f)) { openProtocol = rec }
+                                if (!rec.isNonClassic) {
+                                    GhostButton(t("protocol_btn"), Modifier.weight(1f)) { openProtocol = rec }
+                                }
                             }
                         }
                     }

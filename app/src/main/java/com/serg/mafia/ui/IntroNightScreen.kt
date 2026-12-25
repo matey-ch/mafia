@@ -62,7 +62,13 @@ fun IntroNightScreen(vm: GameViewModel) {
     ) {
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             StepIndicatorBar(
-                labels = listOf(t("step_label_mafia_intro"), t("step_label_sheriff"), t("step_label_seating")),
+                labels = steps.map {
+                    when (it) {
+                        FirstNightStep.MAFIA_INTRO -> t("step_label_mafia_intro")
+                        FirstNightStep.SHERIFF_MARK -> t("step_label_sheriff")
+                        FirstNightStep.FREE_SEATING -> t("step_label_seating")
+                    }
+                },
                 activeIndex = s.firstNightStepIndex,
             )
             Spacer(Modifier.height(14.dp))

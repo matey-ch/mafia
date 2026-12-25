@@ -34,6 +34,7 @@ data class GameRecord(
     val winner: Faction?, // null якщо нічия
     val isDraw: Boolean,
     val ppkReason: Boolean,
+    val isNonClassic: Boolean = false,
     val bestMovePlayerName: String? = null,
     val bestMovePlayerRole: Role? = null,
     val bestMoveSeats: List<Int> = emptyList(), // 1..10
@@ -41,15 +42,17 @@ data class GameRecord(
     val players: List<GamePlayerRecord>,
     val log: List<LogEntry>,
 ) : java.io.Serializable {
-    /** Базові бали за §8.1.1–8.1.3. */
+    /** Базові бали за §8.1.1–8.1.3 (у некласичному режимі бали не нараховуються). */
     fun basePoints(p: GamePlayerRecord): Double = when {
+        isNonClassic -> 0.0
         isDraw -> 0.3
         winner == p.role.faction -> 1.3
         else -> 0.3
     }
 
-    /** Бонус за найкращий хід (§8.2.4): тільки червоний гравець або шериф. */
+    /** Бонус за найкращий хід (§8.2.4): тільки класика і тільки червоний гравець або шериф. */
     fun bestMoveBonus(p: GamePlayerRecord): Double {
+        if (isNonClassic) return 0.0
         if (bestMovePlayerName == null || bestMovePlayerName != p.name) return 0.0
         if (p.role.faction != Faction.RED) return 0.0
         return when (bestMoveBlackHits) {
@@ -61,30 +64,33 @@ data class GameRecord(
 
     /** Малий штраф за нічию для всіх, хто лишився за столом (§8.1.3, §8.4.4.5.2). */
     fun drawTablePenalty(p: GamePlayerRecord): Double =
-        if (isDraw && p.aliveAtEnd) 0.3 else 0.0
+        if (!isNonClassic && isDraw && p.aliveAtEnd) 0.3 else 0.0
 
     /** Штраф за вилучення 4-м фолом або DQ (§8.6.1). */
     fun removalPenalty(p: GamePlayerRecord): Double =
-        if (p.removedByFoulOrDq) 0.8 else 0.0
+        if (!isNonClassic && p.removedByFoulOrDq) 0.8 else 0.0
 
     /** Штраф за дії, що призвели до ППК (§8.6.2). */
     fun ppkPenalty(p: GamePlayerRecord): Double =
-        if (p.ppkOffender) 1.0 else 0.0
+        if (!isNonClassic && p.ppkOffender) 1.0 else 0.0
 
     /** Сума малих і великих штрафів (§8.4–8.5). */
     fun smallLargePenalty(p: GamePlayerRecord): Double =
-        p.smallPenalties * 0.3 + p.largePenalties * 0.5
+        if (isNonClassic) 0.0 else p.smallPenalties * 0.3 + p.largePenalties * 0.5
 
     /** Загальна сума штрафів за партію. */
     fun totalPenalty(p: GamePlayerRecord): Double =
-        drawTablePenalty(p) +
-            smallLargePenalty(p) +
-            removalPenalty(p) +
-            ppkPenalty(p) +
-            p.disciplinaryPenalty
+        if (isNonClassic) 0.0 else {
+            drawTablePenalty(p) +
+                smallLargePenalty(p) +
+                removalPenalty(p) +
+                ppkPenalty(p) +
+                p.disciplinaryPenalty
+        }
 
     /** Дозволений бонус від судді з урахуванням §8.3.6 (нічия) і §8.6.3 (ППК). */
     fun effectiveJudgeBonus(p: GamePlayerRecord): Double {
+        if (isNonClassic) return 0.0
         if (isDraw && p.aliveAtEnd) return 0.0
         if (p.ppkOffender) return 0.0
         return p.judgeBonus
@@ -99,17 +105,19 @@ data class GameRecord(
 
     /** Підсумок балів за партію (без компенсаційних балів Ci, §8.7). */
     fun gameTotalWithoutComp(p: GamePlayerRecord): Double =
-        basePoints(p) +
-            bestMoveBonus(p) +
-            effectiveJudgeBonus(p) -
-            totalPenalty(p)
+        if (isNonClassic) 0.0 else {
+            basePoints(p) +
+                bestMoveBonus(p) +
+                effectiveJudgeBonus(p) -
+                totalPenalty(p)
+        }
 
     /** Загальна сума балів від судді у партії (§8.3.2: до 2.8 за замовчуванням). */
     val totalJudgeBonusAwarded: Double
         get() = players.sumOf { effectiveJudgeBonus(it) }
 }
 
-/** Рядок турнірної таблиці за офіційною системою балів ФІІМ (§8.1–8.8). */
+/** Рядок турнірної таблиці за офіційною системою балів ФІІМ (§8.1–8.8) — ТІЛЬКИ класичні партії. */
 data class PlayerStanding(
     val name: String,
     val games: Int,
@@ -127,9 +135,26 @@ data class PlayerStanding(
     val totalPoints: Double,
 )
 
+/** Рядок загальної статистики за ВСІ партії (класичні + некласичні). */
+data class OverallPlayerStat(
+    val name: String,
+    val games: Int,
+    val classicGames: Int,
+    val nonClassicGames: Int,
+    val wins: Int,
+    val losses: Int,
+    val draws: Int,
+    val winsRed: Int,
+    val winsBlack: Int,
+) {
+    val winRatePercent: Int
+        get() = if (games == 0) 0 else round(wins * 100.0 / games).toInt()
+}
+
 /**
  * Обчислює турнірну таблицю за всіма правилами ФІІМ включно з компенсаційними
  * балами Ci (§8.7) та всіма критеріями рівності балів (§8.8.1–8.8.4).
+ * Некласичні партії повністю ігноруються.
  */
 fun computeStandings(history: List<GameRecord>): List<PlayerStanding> {
     data class Acc(
@@ -149,6 +174,7 @@ fun computeStandings(history: List<GameRecord>): List<PlayerStanding> {
 
     val byName = LinkedHashMap<String, Acc>()
     for (game in history) {
+        if (game.isNonClassic) continue
         for (p in game.players) {
             val key = p.name.trim()
             if (key.isEmpty()) continue
@@ -218,6 +244,58 @@ fun computeStandings(history: List<GameRecord>): List<PlayerStanding> {
                 b.winsAsDonOrSheriff.compareTo(a.winsAsDonOrSheriff)
             b.firstNightKillsAsRed != a.firstNightKillsAsRed ->
                 b.firstNightKillsAsRed.compareTo(a.firstNightKillsAsRed)
+            else -> a.name.compareTo(b.name, ignoreCase = true)
+        }
+    }
+}
+
+/** Загальна статистика по всіх зіграних партіях (класичних і некласичних). */
+fun computeOverallStats(history: List<GameRecord>): List<OverallPlayerStat> {
+    data class Acc(
+        var games: Int = 0,
+        var classic: Int = 0,
+        var nonClassic: Int = 0,
+        var wins: Int = 0,
+        var losses: Int = 0,
+        var draws: Int = 0,
+        var winsRed: Int = 0,
+        var winsBlack: Int = 0,
+    )
+    val byName = LinkedHashMap<String, Acc>()
+    for (game in history) {
+        for (p in game.players) {
+            val key = p.name.trim()
+            if (key.isEmpty()) continue
+            val a = byName.getOrPut(key) { Acc() }
+            a.games += 1
+            if (game.isNonClassic) a.nonClassic += 1 else a.classic += 1
+            when {
+                game.isDraw -> a.draws += 1
+                game.winner == p.role.faction -> {
+                    a.wins += 1
+                    if (p.role.faction == Faction.RED) a.winsRed += 1 else a.winsBlack += 1
+                }
+                else -> a.losses += 1
+            }
+        }
+    }
+    return byName.map { (name, a) ->
+        OverallPlayerStat(
+            name = name,
+            games = a.games,
+            classicGames = a.classic,
+            nonClassicGames = a.nonClassic,
+            wins = a.wins,
+            losses = a.losses,
+            draws = a.draws,
+            winsRed = a.winsRed,
+            winsBlack = a.winsBlack,
+        )
+    }.sortedWith { a, b ->
+        when {
+            b.wins != a.wins -> b.wins.compareTo(a.wins)
+            b.winRatePercent != a.winRatePercent -> b.winRatePercent.compareTo(a.winRatePercent)
+            b.games != a.games -> b.games.compareTo(a.games)
             else -> a.name.compareTo(b.name, ignoreCase = true)
         }
     }

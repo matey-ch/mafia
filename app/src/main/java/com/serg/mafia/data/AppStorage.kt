@@ -69,30 +69,34 @@ class PrefsMafiaStore(context: Context) : MafiaStore {
             put("revoteSpeechSeconds", c.revoteSpeechSeconds)
             put("lastSpeechSeconds", c.lastSpeechSeconds)
             put("reducedFoulSeconds", c.reducedFoulSeconds)
-            put("mafiaIntroSeconds", c.mafiaIntroSeconds)
-            put("sheriffMarkSeconds", c.sheriffMarkSeconds)
             put("freeSeatingSeconds", c.freeSeatingSeconds)
-            put("nightShootSeconds", c.nightShootSeconds)
-            put("donCheckSeconds", c.donCheckSeconds)
-            put("sheriffCheckSeconds", c.sheriffCheckSeconds)
+            put("mafiaTalkSeconds", c.mafiaTalkSeconds)
+            put("otherRolesSeconds", c.otherRolesSeconds)
             put("bestMoveSeconds", c.bestMoveSeconds)
         }.toString()
 
         fun decodeTimers(raw: String): TimerConfig {
             val o = JSONObject(raw)
             val d = TimerConfig()
+            val mafiaTalk = if (o.has("mafiaTalkSeconds")) {
+                o.optInt("mafiaTalkSeconds", d.mafiaTalkSeconds)
+            } else {
+                o.optInt("nightShootSeconds", o.optInt("mafiaIntroSeconds", d.mafiaTalkSeconds))
+            }
+            val otherRoles = if (o.has("otherRolesSeconds")) {
+                o.optInt("otherRolesSeconds", d.otherRolesSeconds)
+            } else {
+                o.optInt("donCheckSeconds", o.optInt("sheriffCheckSeconds", d.otherRolesSeconds))
+            }
             return TimerConfig(
                 day1SpeechSeconds = o.optInt("day1SpeechSeconds", d.day1SpeechSeconds).coerceIn(5, 600),
                 daySpeechSeconds = o.optInt("daySpeechSeconds", d.daySpeechSeconds).coerceIn(5, 600),
                 revoteSpeechSeconds = o.optInt("revoteSpeechSeconds", d.revoteSpeechSeconds).coerceIn(5, 600),
                 lastSpeechSeconds = o.optInt("lastSpeechSeconds", d.lastSpeechSeconds).coerceIn(5, 600),
                 reducedFoulSeconds = o.optInt("reducedFoulSeconds", d.reducedFoulSeconds).coerceIn(5, 600),
-                mafiaIntroSeconds = o.optInt("mafiaIntroSeconds", d.mafiaIntroSeconds).coerceIn(5, 600),
-                sheriffMarkSeconds = o.optInt("sheriffMarkSeconds", d.sheriffMarkSeconds).coerceIn(5, 600),
                 freeSeatingSeconds = o.optInt("freeSeatingSeconds", d.freeSeatingSeconds).coerceIn(5, 600),
-                nightShootSeconds = o.optInt("nightShootSeconds", d.nightShootSeconds).coerceIn(5, 600),
-                donCheckSeconds = o.optInt("donCheckSeconds", d.donCheckSeconds).coerceIn(5, 600),
-                sheriffCheckSeconds = o.optInt("sheriffCheckSeconds", d.sheriffCheckSeconds).coerceIn(5, 600),
+                mafiaTalkSeconds = mafiaTalk.coerceIn(5, 600),
+                otherRolesSeconds = otherRoles.coerceIn(5, 600),
                 bestMoveSeconds = o.optInt("bestMoveSeconds", d.bestMoveSeconds).coerceIn(5, 600),
             )
         }
@@ -149,6 +153,7 @@ class PrefsMafiaStore(context: Context) : MafiaStore {
             put("winner", r.winner?.name ?: JSONObject.NULL)
             put("isDraw", r.isDraw)
             put("ppkReason", r.ppkReason)
+            put("isNonClassic", r.isNonClassic)
             put("bestMovePlayerName", r.bestMovePlayerName ?: JSONObject.NULL)
             put("bestMovePlayerRole", r.bestMovePlayerRole?.name ?: JSONObject.NULL)
             put("bestMoveSeats", JSONArray(r.bestMoveSeats))
@@ -245,6 +250,7 @@ class PrefsMafiaStore(context: Context) : MafiaStore {
                 winner = winnerStr?.let { Faction.valueOf(it) },
                 isDraw = o.optBoolean("isDraw", false),
                 ppkReason = o.optBoolean("ppkReason", false),
+                isNonClassic = o.optBoolean("isNonClassic", false),
                 bestMovePlayerName = bmName,
                 bestMovePlayerRole = bmRoleStr?.let { Role.valueOf(it) },
                 bestMoveSeats = bmSeats,

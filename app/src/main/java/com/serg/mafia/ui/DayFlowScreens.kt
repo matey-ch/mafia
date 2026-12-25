@@ -54,7 +54,7 @@ import com.serg.mafia.model.winnerKey
 @Composable
 fun MorningScreen(vm: GameViewModel) {
     val s = vm.s
-    val killedId = s.lastNight.killedId
+    val killedIds = s.lastNight.killedIds
 
     Screen(
         title = t("morning_title"),
@@ -63,7 +63,7 @@ fun MorningScreen(vm: GameViewModel) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GhostButton(t("back"), Modifier.weight(1f)) { vm.morningBack() }
                 BigButton(
-                    if (killedId != null) t("to_last_speech") else t("start_day"),
+                    if (killedIds.isNotEmpty()) t("to_last_speech") else t("start_day"),
                     Modifier.weight(2f),
                 ) { vm.startDay() }
             }
@@ -76,7 +76,7 @@ fun MorningScreen(vm: GameViewModel) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.height(20.dp))
-            if (killedId == null) {
+            if (killedIds.isEmpty()) {
                 Box(
                     Modifier
                         .fillMaxWidth()
@@ -114,7 +114,6 @@ fun MorningScreen(vm: GameViewModel) {
                     }
                 }
             } else {
-                val p = s.player(killedId)
                 Box(
                     Modifier
                         .fillMaxWidth()
@@ -135,19 +134,26 @@ fun MorningScreen(vm: GameViewModel) {
                             Icon(Icons.Filled.PersonOff, contentDescription = null, tint = ErrorRed, modifier = Modifier.size(30.dp))
                         }
                         Spacer(Modifier.height(12.dp))
-                        Text(t("city_lost"), color = Muted, fontSize = 14.sp)
-                        Spacer(Modifier.height(6.dp))
                         Text(
-                            "${p.id + 1}. ${p.name}",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = ErrorRed,
-                            textAlign = TextAlign.Center,
+                            if (killedIds.size > 1) t("city_lost_many") else t("city_lost"),
+                            color = Muted,
+                            fontSize = 14.sp,
                         )
+                        Spacer(Modifier.height(6.dp))
+                        killedIds.forEach { kid ->
+                            val p = s.player(kid)
+                            Text(
+                                "${p.id + 1}. ${p.name}",
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = ErrorRed,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
                         Spacer(Modifier.height(6.dp))
                         Text(t("role_not_revealed"), color = Muted, fontSize = 13.sp)
                     }
                 }
-                if (s.bestMovePicks.isNotEmpty() && s.bestMovePlayerId == killedId) {
+                if (s.bestMovePicks.isNotEmpty() && s.bestMovePlayerId in killedIds) {
                     Spacer(Modifier.height(12.dp))
                     Text(
                         t("best_move_picked", s.bestMovePicks.sorted().joinToString { "${it + 1}" }),
@@ -442,11 +448,12 @@ fun GameOverScreen(vm: GameViewModel) {
 
     Screen(
         title = t("game_over"),
+        subtitle = if (s.setup.nonClassic) t("badge_nonclassic") + " · " + t("nonclassic_no_points_badge") else null,
         bottom = {
             Column {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GhostButton(t("history_log_btn"), Modifier.weight(1f)) { logOpen = true }
-                    if (record != null) {
+                    if (record != null && !record.isNonClassic) {
                         GhostButton(t("protocol_btn"), Modifier.weight(1f)) { protocolOpen = true }
                     }
                 }
@@ -470,7 +477,7 @@ fun GameOverScreen(vm: GameViewModel) {
                 if (s.ppkReason) {
                     Text(t("ppk_result_note"), color = ErrorRed, fontSize = 13.sp, modifier = Modifier.padding(bottom = 12.dp))
                 }
-                if (s.bestMovePlayerId != null && s.bestMovePicks.isNotEmpty()) {
+                if (!s.setup.nonClassic && s.bestMovePlayerId != null && s.bestMovePicks.isNotEmpty()) {
                     val bmPlayer = s.player(s.bestMovePlayerId)
                     val hits = s.bestMoveBlackHits
                     val bmPts = s.bestMoveBonus
@@ -496,7 +503,7 @@ fun GameOverScreen(vm: GameViewModel) {
             }
             items(s.players, key = { it.id }) { p ->
                 val pRec = record?.players?.firstOrNull { it.seat == p.id + 1 }
-                val pts = if (record != null && pRec != null) {
+                val pts = if (record != null && !record.isNonClassic && pRec != null) {
                     com.serg.mafia.model.formatPoints(record.gameTotalWithoutComp(pRec))
                 } else null
                 PlayerRow(

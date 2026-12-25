@@ -59,12 +59,35 @@ fun SetupScreen(vm: GameViewModel) {
 
     Screen(
         title = t("setup_title"),
-        subtitle = t("fiim_setup_sub"),
+        subtitle = if (setup.nonClassic) t("nonclassic_sub") else t("fiim_setup_sub"),
         bottom = {
             BigButton(t("deal_roles")) { vm.startDeal() }
         },
     ) {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                // Перемикач режиму: Класичний (ФІІМ) / Некласичний
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Surface1)
+                        .border(1.dp, CardBorder, RoundedCornerShape(14.dp))
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    ModeTab(
+                        label = t("mode_classic"),
+                        active = !setup.nonClassic,
+                        modifier = Modifier.weight(1f),
+                    ) { vm.updateSetup { it.copy(nonClassic = false) } }
+                    ModeTab(
+                        label = t("mode_nonclassic"),
+                        active = setup.nonClassic,
+                        modifier = Modifier.weight(1f),
+                    ) { vm.updateSetup { it.copy(nonClassic = true) } }
+                }
+            }
             item {
                 Row(
                     Modifier.fillMaxWidth(),
@@ -96,9 +119,80 @@ fun SetupScreen(vm: GameViewModel) {
                     ) { timersOpen = true }
                 }
             }
+            if (setup.nonClassic) {
+                item {
+                    SectionCard(t("nonclassic_roles_title")) {
+                        val names = setup.seatNames
+                        val total = setup.playerCount
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            // Загальна кількість гравців
+                            ConfigCountRow(
+                                label = t("nonclassic_total_players"),
+                                value = total,
+                                minValue = setup.fixedNonCivCount.coerceAtLeast(3),
+                                maxValue = 30,
+                                valueColor = Gold,
+                            ) { nextTotal ->
+                                vm.updateSetup { it.copy(totalPlayers = nextTotal) }
+                            }
+                            // Дон — завжди 1
+                            FixedRoleRow(t("role_don"), "1", t("nonclassic_don_fixed"), BlackTeam)
+                            // Мафія — від 0 до половини гравців
+                            ConfigCountRow(
+                                label = t("role_mafia"),
+                                value = setup.activeMafiaCount,
+                                minValue = 0,
+                                maxValue = setup.maxMafia.coerceAtMost((total - (setup.fixedNonCivCount - setup.activeMafiaCount)).coerceAtLeast(0)),
+                                valueColor = BlackTeam,
+                            ) { nextMafia ->
+                                vm.updateSetup { it.copy(mafiaCount = nextMafia) }
+                            }
+                            // Шериф (0..1)
+                            ToggleRoleRow(t("role_sheriff"), null, setup.hasSheriff, Gold) { on ->
+                                vm.updateSetup { it.copy(hasSheriff = on) }
+                            }
+                            // Лікар (0..1)
+                            ToggleRoleRow(t("role_doctor"), null, setup.hasDoctor, RedTeamLight) { on ->
+                                vm.updateSetup { it.copy(hasDoctor = on) }
+                            }
+                            // Месник / маніяк (0..1)
+                            ToggleRoleRow(t("role_avenger"), t("hint_avenger"), setup.hasAvenger, RedTeamLight) { on ->
+                                vm.updateSetup { it.copy(hasAvenger = on) }
+                            }
+                            // Три метелики (кожен 0..1)
+                            ToggleRoleRow(t("role_butterfly_red"), null, setup.hasButterflyRed, RedTeamLight) { on ->
+                                vm.updateSetup { it.copy(hasButterflyRed = on) }
+                            }
+                            ToggleRoleRow(t("role_butterfly_black"), null, setup.hasButterflyBlack, BlackTeam) { on ->
+                                vm.updateSetup { it.copy(hasButterflyBlack = on) }
+                            }
+                            ToggleRoleRow(t("role_butterfly_mafia"), t("hint_butterfly_mafia"), setup.hasButterflyMafia, BlackTeam) { on ->
+                                vm.updateSetup { it.copy(hasButterflyMafia = on) }
+                            }
+                            // Мирний — ЗАВЖДИ останнім, змінює загальну кількість за столом
+                            ConfigCountRow(
+                                label = t("role_civilian"),
+                                subtitle = t("nonclassic_auto_civ"),
+                                value = setup.civilianCount,
+                                minValue = 0,
+                                maxValue = (30 - setup.fixedNonCivCount).coerceAtLeast(0),
+                                valueColor = RedTeamLight,
+                            ) { nextCiv ->
+                                vm.updateSetup { it.copy(totalPlayers = it.fixedNonCivCount + nextCiv) }
+                            }
+                            Spacer(Modifier.height(2.dp))
+                            Text(t("nonclassic_no_points_note"), color = Muted, fontSize = 11.sp)
+                            @Suppress("UNUSED_VARIABLE")
+                            val _unused = names
+                        }
+                    }
+                }
+            }
             item {
+                val seatNames = setup.seatNames
+                val n = seatNames.size
                 SectionCard(
-                    title = t("seating_title"),
+                    title = if (setup.nonClassic) t("seating_title_any", n) else t("seating_title"),
                     action = {
                         Row(
                             Modifier
@@ -114,86 +208,93 @@ fun SetupScreen(vm: GameViewModel) {
                         }
                     },
                 ) {
-                    // Компактна сітка 2×5: усі 10 місць видно без довгої прокрутки!
-                    for (row in 0 until 5) {
+                    // Компактна сітка в 2 стовпці для будь-якої кількості гравців
+                    val rows = (n + 1) / 2
+                    for (row in 0 until rows) {
                         Row(
                             Modifier.fillMaxWidth().padding(vertical = 3.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             val left = row
-                            val right = row + 5
-                            SeatChip(left, setup.names[left], Modifier.weight(1f)) { pickingSeat = left }
-                            SeatChip(right, setup.names[right], Modifier.weight(1f)) { pickingSeat = right }
-                        }
-                    }
-                }
-            }
-            item {
-                SectionCard(t("composition")) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        setup.roleCounts.forEach { (role, count) ->
-                            Column(
-                                Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Surface2)
-                                    .padding(vertical = 10.dp, horizontal = 4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Text(
-                                    "$count",
-                                    color = factionColor(role.faction),
-                                    fontSize = 20.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                Text(
-                                    t(role.titleKey).split(" ").first(),
-                                    color = Color(0xFFEDE7F2),
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                            val right = row + rows
+                            SeatChip(left, seatNames[left], Modifier.weight(1f)) { pickingSeat = left }
+                            if (right < n) {
+                                SeatChip(right, seatNames[right], Modifier.weight(1f)) { pickingSeat = right }
+                            } else {
+                                Spacer(Modifier.weight(1f))
                             }
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Text(t("fiim_table_note"), color = Muted, fontSize = 12.sp)
                 }
             }
-            item {
-                Card(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable { rulesOpen = !rulesOpen },
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = Surface1),
-                    border = BorderStroke(1.dp, CardBorder),
-                ) {
-                    Column(Modifier.padding(14.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                t("fiim_rules_summary_title"),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = Gold,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Icon(
-                                if (rulesOpen) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                                contentDescription = if (rulesOpen) t("hide_rules") else t("show_rules"),
-                                tint = Muted,
-                            )
+            if (!setup.nonClassic) {
+                item {
+                    SectionCard(t("composition")) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            setup.roleCounts.forEach { (role, count) ->
+                                Column(
+                                    Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Surface2)
+                                        .padding(vertical = 10.dp, horizontal = 4.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Text(
+                                        "$count",
+                                        color = factionColor(role.faction),
+                                        fontSize = 20.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Text(
+                                        t(role.titleKey).split(" ").first(),
+                                        color = Color(0xFFEDE7F2),
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
                         }
-                        if (rulesOpen) {
-                            Spacer(Modifier.height(8.dp))
-                            RuleLine(t("fiim_rule_night1"))
-                            RuleLine(t("fiim_rule_day"))
-                            RuleLine(t("fiim_rule_fouls"))
-                            RuleLine(t("fiim_rule_vote"))
-                            RuleLine(t("fiim_rule_best_move"))
-                            RuleLine(t("fiim_rule_draw"))
+                        Spacer(Modifier.height(8.dp))
+                        Text(t("fiim_table_note"), color = Muted, fontSize = 12.sp)
+                    }
+                }
+                item {
+                    Card(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { rulesOpen = !rulesOpen },
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = Surface1),
+                        border = BorderStroke(1.dp, CardBorder),
+                    ) {
+                        Column(Modifier.padding(14.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    t("fiim_rules_summary_title"),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = Gold,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Icon(
+                                    if (rulesOpen) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                    contentDescription = if (rulesOpen) t("hide_rules") else t("show_rules"),
+                                    tint = Muted,
+                                )
+                            }
+                            if (rulesOpen) {
+                                Spacer(Modifier.height(8.dp))
+                                RuleLine(t("fiim_rule_night1"))
+                                RuleLine(t("fiim_rule_day"))
+                                RuleLine(t("fiim_rule_fouls"))
+                                RuleLine(t("fiim_rule_vote"))
+                                RuleLine(t("fiim_rule_best_move"))
+                                RuleLine(t("fiim_rule_draw"))
+                            }
                         }
                     }
                 }
@@ -202,12 +303,13 @@ fun SetupScreen(vm: GameViewModel) {
     }
 
     pickingSeat?.let { seat ->
-        val taken = setup.names
+        val seatNames = setup.seatNames
+        val taken = seatNames
             .mapIndexedNotNull { idx, n -> if (idx != seat) n else null }
             .toSet()
         PickSeatPlayerDialog(
             seatIndex = seat,
-            currentName = setup.names[seat],
+            currentName = seatNames.getOrElse(seat) { "" },
             roster = vm.roster,
             takenNames = taken,
             onDismiss = { pickingSeat = null },
@@ -224,7 +326,134 @@ fun SetupScreen(vm: GameViewModel) {
     if (timersOpen) TimersDialog(vm) { timersOpen = false }
 }
 
-/** Налаштування тривалості всіх таймерів перед грою (у т.ч. окремо для 1-го дня). */
+@Composable
+private fun ModeTab(label: String, active: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (active) Gold else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            color = if (active) Ink else Muted,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+            fontSize = 13.sp,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun FixedRoleRow(label: String, value: String, subtitle: String, color: Color) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Surface2)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label, color = Color(0xFFEDE7F2), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = Muted, fontSize = 11.sp)
+        }
+        Text(value, color = color, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+    }
+}
+
+@Composable
+private fun ToggleRoleRow(
+    label: String,
+    subtitle: String?,
+    checked: Boolean,
+    accent: Color,
+    onToggle: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (checked) accent.copy(alpha = 0.14f) else Surface2)
+            .border(1.dp, if (checked) accent.copy(alpha = 0.55f) else Color.Transparent, RoundedCornerShape(10.dp))
+            .clickable { onToggle(!checked) }
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label, color = if (checked) accent else Color(0xFFEDE7F2), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            if (subtitle != null) {
+                Text(subtitle, color = Muted, fontSize = 11.sp, maxLines = 2)
+            }
+        }
+        Text(
+            if (checked) "1" else "0",
+            color = if (checked) accent else Muted,
+            fontWeight = FontWeight.Bold,
+            fontSize = 16.sp,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+            modifier = Modifier.padding(horizontal = 6.dp),
+        )
+    }
+}
+
+@Composable
+private fun ConfigCountRow(
+    label: String,
+    value: Int,
+    minValue: Int,
+    maxValue: Int,
+    valueColor: Color,
+    subtitle: String? = null,
+    onChange: (Int) -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Surface2)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label, color = Color(0xFFEDE7F2), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            if (subtitle != null) Text(subtitle, color = Muted, fontSize = 11.sp)
+        }
+        Box(
+            Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Surface1)
+                .clickable(enabled = value > minValue) { onChange((value - 1).coerceAtLeast(minValue)) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("−", color = if (value > minValue) Gold else Muted, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        }
+        Text(
+            "$value",
+            color = valueColor,
+            fontWeight = FontWeight.Bold,
+            fontSize = 16.sp,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+            modifier = Modifier.width(38.dp),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        Box(
+            Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Surface1)
+                .clickable(enabled = value < maxValue) { onChange((value + 1).coerceAtMost(maxValue)) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("+", color = if (value < maxValue) Gold else Muted, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        }
+    }
+}
+
+/** Налаштування тривалості таймерів перед грою (узагальнені для мафії та інших активних ролей). */
 @Composable
 private fun TimersDialog(vm: GameViewModel, onDismiss: () -> Unit) {
     val timers = vm.s.setup.timers
@@ -242,6 +471,21 @@ private fun TimersDialog(vm: GameViewModel, onDismiss: () -> Unit) {
             Modifier.fillMaxWidth().padding(bottom = 4.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            item {
+                TimerStepperRow(t("timer_mafia_talk"), timers.mafiaTalkSeconds) {
+                    vm.updateTimers(timers.copy(mafiaTalkSeconds = it))
+                }
+            }
+            item {
+                TimerStepperRow(t("timer_other_roles"), timers.otherRolesSeconds, step = 5) {
+                    vm.updateTimers(timers.copy(otherRolesSeconds = it))
+                }
+            }
+            item {
+                TimerStepperRow(t("timer_free_seating"), timers.freeSeatingSeconds, step = 5) {
+                    vm.updateTimers(timers.copy(freeSeatingSeconds = it))
+                }
+            }
             item {
                 TimerStepperRow(t("timer_day1"), timers.day1SpeechSeconds) {
                     vm.updateTimers(timers.copy(day1SpeechSeconds = it))
@@ -265,36 +509,6 @@ private fun TimersDialog(vm: GameViewModel, onDismiss: () -> Unit) {
             item {
                 TimerStepperRow(t("timer_reduced"), timers.reducedFoulSeconds) {
                     vm.updateTimers(timers.copy(reducedFoulSeconds = it))
-                }
-            }
-            item {
-                TimerStepperRow(t("timer_mafia_intro"), timers.mafiaIntroSeconds) {
-                    vm.updateTimers(timers.copy(mafiaIntroSeconds = it))
-                }
-            }
-            item {
-                TimerStepperRow(t("timer_sheriff_mark"), timers.sheriffMarkSeconds, step = 5) {
-                    vm.updateTimers(timers.copy(sheriffMarkSeconds = it))
-                }
-            }
-            item {
-                TimerStepperRow(t("timer_free_seating"), timers.freeSeatingSeconds, step = 5) {
-                    vm.updateTimers(timers.copy(freeSeatingSeconds = it))
-                }
-            }
-            item {
-                TimerStepperRow(t("timer_night_shoot"), timers.nightShootSeconds) {
-                    vm.updateTimers(timers.copy(nightShootSeconds = it))
-                }
-            }
-            item {
-                TimerStepperRow(t("timer_don_check"), timers.donCheckSeconds, step = 5) {
-                    vm.updateTimers(timers.copy(donCheckSeconds = it))
-                }
-            }
-            item {
-                TimerStepperRow(t("timer_sheriff_check"), timers.sheriffCheckSeconds, step = 5) {
-                    vm.updateTimers(timers.copy(sheriffCheckSeconds = it))
                 }
             }
             item {

@@ -83,6 +83,9 @@ fun factionKey(f: Faction): String = when (f) {
 fun rolePortrait(role: Role): Int = when (role) {
     Role.CIVILIAN -> R.drawable.role_civilian
     Role.SHERIFF -> R.drawable.role_sheriff
+    Role.DOCTOR -> R.drawable.role_doctor
+    Role.AVENGER -> R.drawable.role_maniac
+    Role.BUTTERFLY_RED, Role.BUTTERFLY_BLACK, Role.BUTTERFLY_MAFIA -> R.drawable.role_butterfly
     Role.MAFIA -> R.drawable.role_mafia
     Role.DON -> R.drawable.role_don
 }

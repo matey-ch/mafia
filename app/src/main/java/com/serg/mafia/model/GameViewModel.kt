@@ -81,7 +81,13 @@ class GameViewModel(
     }
 
     fun resetTimers() {
-        updateTimers(TimerConfig())
+        val current = s.setup.timers
+        updateTimers(
+            TimerConfig(
+                daySoundEnabled = current.daySoundEnabled,
+                nightSoundEnabled = current.nightSoundEnabled,
+            ),
+        )
     }
 
     // ------------------------------------------------------------- експорт / імпорт історії

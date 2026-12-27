@@ -575,23 +575,16 @@ fun SpeechTimer(
     var fired by rememberSaveable(key) { mutableStateOf(false) }
 
     LaunchedEffect(running, key) {
-        val isShort = totalSeconds <= 15
-        val halfway = if (totalSeconds >= 30) totalSeconds / 2 else -1
+        val hasTenSecCue = totalSeconds >= 20
         var nextTickNanos = System.nanoTime() + 1_000_000_000L
         while (running && remaining > 0) {
             val waitMs = ((nextTickNanos - System.nanoTime()) / 1_000_000L).coerceAtLeast(0L)
             delay(waitMs)
             nextTickNanos += 1_000_000_000L
             remaining -= 1
-            if (remaining == halfway && remaining > 10 && soundEnabled) {
-                music.countdownHalfway()
-            }
-            if (remaining in 1..10 && soundEnabled) {
-                music.countdownTick(remaining)
-            }
-            when {
-                remaining == 10 && !isShort -> music.vibrate(strong = false)
-                remaining == 5 && isShort && totalSeconds > 5 -> music.vibrate(strong = false)
+            if (remaining == 10 && hasTenSecCue) {
+                if (soundEnabled) music.countdownWarning()
+                music.vibrate(strong = false)
             }
         }
         if (remaining == 0 && !fired) {
@@ -604,7 +597,7 @@ fun SpeechTimer(
     }
 
     val progress = if (totalSeconds == 0) 0f else remaining / totalSeconds.toFloat()
-    val warnAt = if (totalSeconds <= 15) 5 else 10
+    val warnAt = if (totalSeconds >= 20) 10 else 5
     val isLow = remaining <= warnAt
     val timeText = "%d:%02d".format(remaining / 60, remaining % 60)
 

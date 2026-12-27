@@ -15,7 +15,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -93,8 +95,9 @@ fun CheatSheetDialog(vm: GameViewModel, onDismiss: () -> Unit) {
 
 /** Библиотека ведущего и назначение музыки на фазы. */
 @Composable
-fun MusicSettingsDialog(onDismiss: () -> Unit) {
+fun MusicSettingsDialog(vm: GameViewModel, onDismiss: () -> Unit) {
     val music = LocalMusic.current
+    val timers = vm.s.setup.timers
     var phasePicker by remember { mutableStateOf<Track?>(null) }
 
     val filePicker = rememberLauncherForActivityResult(
@@ -110,9 +113,32 @@ fun MusicSettingsDialog(onDismiss: () -> Unit) {
         containerColor = Surface1,
         title = { Text(t("music"), color = Gold) },
         text = {
-            Column {
+            Column(
+                Modifier
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Text(t("timer_sounds_section"), color = Moon, fontSize = 13.sp)
+                Spacer(Modifier.height(6.dp))
+                TimerSoundToggleRow(
+                    label = t("timer_sound_day"),
+                    subtitle = t("timer_sound_vibrate_note"),
+                    checked = timers.daySoundEnabled,
+                ) {
+                    vm.updateTimers(timers.copy(daySoundEnabled = it))
+                }
+                Spacer(Modifier.height(6.dp))
+                TimerSoundToggleRow(
+                    label = t("timer_sound_night"),
+                    subtitle = t("timer_sound_vibrate_note"),
+                    checked = timers.nightSoundEnabled,
+                ) {
+                    vm.updateTimers(timers.copy(nightSoundEnabled = it))
+                }
+
+                Spacer(Modifier.height(14.dp))
                 Text(t("music_default_hint"), color = Muted, fontSize = 12.sp)
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
 
                 Text(t("phase_music"), color = Moon, fontSize = 13.sp)
                 Track.entries.forEach { track ->

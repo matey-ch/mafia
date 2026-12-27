@@ -1,13 +1,16 @@
 package com.serg.mafia
 
 import androidx.lifecycle.SavedStateHandle
-import com.serg.mafia.SecurityUtils
 import com.serg.mafia.model.CountdownTimer
 import com.serg.mafia.model.Faction
+import com.serg.mafia.model.FiimRules
+import com.serg.mafia.model.FirstNightStep
 import com.serg.mafia.model.GameViewModel
+import com.serg.mafia.model.NightStepRole
 import com.serg.mafia.model.Phase
 import com.serg.mafia.model.Role
 import com.serg.mafia.model.Setup
+import com.serg.mafia.model.isRaiseForbidden
 import com.serg.mafia.ui.ErrorRed
 import com.serg.mafia.ui.Ink
 import com.serg.mafia.ui.Surface1
@@ -18,669 +21,1035 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * Логика ведущего проверяется здесь, а не «на глаз по коду»:
- * ночь считается один раз и необратимо, ошибка ломает всю партию.
- */
+/** Повний набір тестів для офіційних правил ФІІМ (редакція від 1 лютого 2026 р.). */
 class GameLogicTest {
 
-    private fun game(
-        players: Int = 10,
-        doctor: Boolean = true,
-        sheriff: Boolean = true,
-        butterfly: Boolean = false,
-        maniac: Boolean = false,
-    ): GameViewModel = GameViewModel().apply {
-        updateSetup {
-            Setup(
-                playerCount = players,
-                names = com.serg.mafia.model.defaultNames(players),
-                withDoctor = doctor,
-                withSheriff = sheriff,
-                withButterfly = butterfly,
-                withManiac = maniac,
-            )
-        }
+    private fun game(): GameViewModel = GameViewModel().apply {
         startDeal()
     }
 
-    /** Прогоняет раздачу до конца — телефон «обошёл круг». */
     private fun GameViewModel.finishDeal() {
         repeat(s.players.size) { dealNext() }
     }
 
-    private fun GameViewModel.finishIntro() {
-        while (s.phase == Phase.INTRO_NIGHT) introNext()
+    private fun GameViewModel.finishFirstNight() {
+        while (s.phase == Phase.FIRST_NIGHT) firstNightNext()
     }
 
-    private fun GameViewModel.finishSpeechRound() {
+    private fun GameViewModel.finishDaySpeeches() {
         var guard = 0
-        while (s.speakerId != null && guard++ < 100) finishSpeech()
+        while (s.phase == Phase.DAY && guard++ < 30) finishSpeech()
+    }
+
+    private fun GameViewModel.startNight2() {
+        finishDeal()
+        finishFirstNight()
+        finishDaySpeeches()
     }
 
     @Test
-    fun `состав на 10 игроков сходится`() {
-        val setup = Setup(playerCount = 10, withButterfly = true, withManiac = false)
-        assertEquals(10, setup.assignedTotal)
-        assertTrue(setup.isValid)
-        assertEquals(3, setup.mafiaTotal)
-        assertEquals(1, setup.roleCounts[Role.DON])
+    fun `склад ФІІМ строго 10 гравців 6 мирних 1 шериф 2 мафії 1 дон`() {
+        val setup = Setup()
+        assertEquals(10, setup.playerCount)
+        assertEquals(6, setup.roleCounts[Role.CIVILIAN])
+        assertEquals(1, setup.roleCounts[Role.SHERIFF])
         assertEquals(2, setup.roleCounts[Role.MAFIA])
-        assertEquals(1, setup.roleCounts[Role.BUTTERFLY])
-    }
+        assertEquals(1, setup.roleCounts[Role.DON])
 
-    @Test
-    fun `перебор спец-ролей не даёт начать партию`() {
-        val setup = Setup(playerCount = 4, withButterfly = true, withManiac = true)
-        assertFalse(setup.isValid)
-        assertEquals("err_too_many_roles", setup.validationKey!!.first)
-    }
-
-    @Test
-    fun `раздача выдаёт ровно заявленный состав`() {
-        val vm = game(players = 12, butterfly = true, maniac = true)
+        val vm = game()
         val counts = vm.s.players.groupingBy { it.role }.eachCount()
-        assertEquals(vm.s.setup.roleCounts, counts)
-        assertEquals(12, vm.s.players.size)
+        assertEquals(setup.roleCounts, counts)
     }
 
     @Test
-    fun `знакомство идёт по фракциям и заканчивается речами`() {
-        val vm = game(butterfly = true, maniac = true)
+    fun `перша ніч складається з договірки 60 с шерифа 10 с та вільної посадки 30 с`() {
+        val vm = game()
         vm.finishDeal()
-        assertEquals(Phase.INTRO_NIGHT, vm.s.phase)
-        // мафия, дон, бабочка, врач, комиссар, маньяк
-        assertEquals(6, vm.s.introSteps.size)
+        assertEquals(Phase.FIRST_NIGHT, vm.s.phase)
         assertEquals(
-            vm.s.players.count { it.role.isBlack },
-            vm.s.introActors(vm.s.introSteps[0]).size,
+            listOf(FirstNightStep.MAFIA_INTRO, FirstNightStep.SHERIFF_MARK, FirstNightStep.FREE_SEATING),
+            vm.s.firstNightSteps,
         )
-        vm.finishIntro()
-        assertEquals(Phase.INTRO_DAY, vm.s.phase)
+        assertEquals(60, FirstNightStep.MAFIA_INTRO.timerSeconds)
+        assertEquals(10, FirstNightStep.SHERIFF_MARK.timerSeconds)
+        assertEquals(30, FirstNightStep.FREE_SEATING.timerSeconds)
+
+        vm.finishFirstNight()
+        assertEquals(Phase.DAY, vm.s.phase)
+        assertEquals(1, vm.s.dayNumber)
         assertEquals(0, vm.s.speakerId)
     }
 
     @Test
-    fun `после круга знакомства начинается первая ночь`() {
+    fun `день 1 з однією кандидатурою переходить у ніч без голосування`() {
         val vm = game()
-        vm.finishDeal()
-        vm.finishIntro()
-        vm.finishSpeechRound()
-        assertEquals(Phase.NIGHT, vm.s.phase)
-        assertEquals(1, vm.s.nightNumber)
-    }
+        vm.finishDeal(); vm.finishFirstNight()
+        val s0 = vm.s.speakerId!!
+        val target = vm.s.players.first { it.id != s0 }
+        vm.nominate(s0, target.id)
+        // Дублікат виставлення ігнорується
+        val s1 = vm.s.players.first { it.id != s0 && it.id != target.id }
+        vm.nominate(s1.id, target.id)
+        assertEquals(1, vm.s.nominations.size)
 
-    @Test
-    fun `порядок ночи бабочка мафия дон врач комиссар маньяк`() {
-        val vm = game(players = 12, butterfly = true, maniac = true)
-        vm.finishDeal()
-        vm.finishIntro()
-        vm.finishSpeechRound()
-        assertEquals(
-            listOf(Role.BUTTERFLY, Role.MAFIA, Role.DON, Role.DOCTOR, Role.SHERIFF, Role.MANIAC),
-            vm.s.nightSteps.map { it.role },
-        )
-    }
-
-    @Test
-    fun `врач спасает жертву мафии`() {
-        val vm = game()
-        vm.finishDeal(); vm.finishIntro(); vm.finishSpeechRound()
-        val victim = vm.s.players.first { it.role == Role.CIVILIAN }
-        vm.chooseNightTarget(Role.MAFIA, victim.id)
-        vm.chooseNightTarget(Role.DOCTOR, victim.id)
-        repeat(vm.s.nightSteps.size) { vm.nightNext() }
-        assertEquals(Phase.MORNING, vm.s.phase)
-        assertTrue(vm.s.lastNight.killed.isEmpty())
-        assertTrue(vm.s.player(victim.id).alive)
-        assertEquals(victim.id, vm.s.lastNight.savedByDoctor)
-    }
-
-    @Test
-    fun `без врача жертва мафии погибает`() {
-        val vm = game(doctor = false)
-        vm.finishDeal(); vm.finishIntro(); vm.finishSpeechRound()
-        val victim = vm.s.players.first { it.role == Role.CIVILIAN }
-        vm.chooseNightTarget(Role.MAFIA, victim.id)
-        repeat(vm.s.nightSteps.size) { vm.nightNext() }
-        assertEquals(listOf(victim.id), vm.s.lastNight.killed)
-        assertFalse(vm.s.player(victim.id).alive)
-    }
-
-    @Test
-    fun `бабочка гасит проверку комиссара`() {
-        val vm = game(butterfly = true, players = 12)
-        vm.finishDeal(); vm.finishIntro(); vm.finishSpeechRound()
-        val sheriff = vm.s.players.first { it.role == Role.SHERIFF }
-        val someone = vm.s.players.first { it.role == Role.MAFIA }
-        vm.chooseNightTarget(Role.BUTTERFLY, sheriff.id)
-        vm.chooseNightTarget(Role.SHERIFF, someone.id)
-        assertTrue(vm.isBlocked(sheriff.id))
-        repeat(vm.s.nightSteps.size) { vm.nightNext() }
-        assertNull(vm.s.lastNight.sheriffResult)
-        assertEquals(sheriff.id, vm.s.lastNight.blocked)
-    }
-
-    @Test
-    fun `первая ночь в воздух не убивает никого`() {
-        val vm = game(doctor = false)
-        vm.finishDeal(); vm.finishIntro(); vm.finishSpeechRound()
-        vm.setFirstNightMiss(true)
-        vm.chooseNightTarget(Role.MAFIA, vm.s.players.first { it.role == Role.CIVILIAN }.id)
-        repeat(vm.s.nightSteps.size) { vm.nightNext() }
-        assertTrue(vm.s.lastNight.killed.isEmpty())
-    }
-
-    @Test
-    fun `настройка выстрела в воздух убирает жертву первой ночи`() {
-        val vm = GameViewModel().apply {
-            updateSetup {
-                Setup(
-                    playerCount = 10,
-                    names = com.serg.mafia.model.defaultNames(10),
-                    withDoctor = false,
-                    firstNightMiss = true,
-                )
-            }
-            startDeal()
-        }
-        vm.finishDeal(); vm.finishIntro(); vm.finishSpeechRound()
-        assertTrue(vm.s.night.mafiaMissed)
-        vm.chooseNightTarget(Role.MAFIA, vm.s.players.first { it.role == Role.CIVILIAN }.id)
-        repeat(vm.s.nightSteps.size) { vm.nightNext() }
-        assertTrue(vm.s.lastNight.killed.isEmpty())
-        // Вторая ночь уже обычная: промах не повторяется.
-        vm.startDay(); vm.finishSpeechRound()
-        assertFalse(vm.s.night.mafiaMissed)
-    }
-
-    @Test
-    fun `ручное число мафии меняет состав`() {
-        val setup = Setup(playerCount = 12, mafiaOverride = 5)
-        assertEquals(5, setup.mafiaTotal)
-        assertEquals(4, setup.roleCounts[Role.MAFIA])
-        assertEquals(1, setup.roleCounts[Role.DON])
-        assertTrue(setup.isValid)
-        // Больше половины стола чёрными сделать нельзя.
-        assertEquals(setup.maxMafia, Setup(playerCount = 12, mafiaOverride = 99).mafiaTotal)
-    }
-
-    @Test
-    fun `возврат к настройкам сохраняет стол и сбрасывает партию`() {
-        val vm = game(players = 8)
-        vm.finishDeal()
-        vm.backToSetup()
-        assertEquals(Phase.SETUP, vm.s.phase)
-        assertTrue(vm.s.players.isEmpty())
-        assertEquals(8, vm.s.setup.playerCount)
-    }
-
-    @Test
-    fun `перекос состава предлагает выстрел в воздух`() {
-        assertTrue(Setup(playerCount = 6, withManiac = true).suggestsFirstNightMiss)
-        assertFalse(Setup(playerCount = 15).suggestsFirstNightMiss)
-    }
-
-    @Test
-    fun `два фола снимают одну речь и сгорают`() {
-        val vm = game()
-        vm.finishDeal(); vm.finishIntro(); vm.finishSpeechRound()
-        repeat(vm.s.nightSteps.size) { vm.nightNext() }
-        vm.startDay()
-        val victimOfFouls = vm.s.alivePlayers.last()
-        vm.addFoul(victimOfFouls.id)
-        vm.addFoul(victimOfFouls.id)
-        assertTrue(vm.s.player(victimOfFouls.id).speechSkipPending)
-
-        vm.finishSpeechRound()
-        // Речь пропущена и флаг сгорел — на следующий день игрок говорит.
-        assertFalse(vm.s.player(victimOfFouls.id).speechSkipPending)
-        assertTrue(vm.s.log.any { it.key == "log_skip_speech" })
-    }
-
-    @Test
-    fun `третий фол выводит игрока из игры`() {
-        val vm = game()
-        vm.finishDeal(); vm.finishIntro(); vm.finishSpeechRound()
-        repeat(vm.s.nightSteps.size) { vm.nightNext() }
-        vm.startDay()
-        val target = vm.s.alivePlayers.first { it.role == Role.CIVILIAN }
-        repeat(3) { vm.addFoul(target.id) }
-        assertFalse(vm.s.player(target.id).alive)
-        assertEquals("death_fouls", vm.s.player(target.id).deathReasonKey)
-    }
-
-    @Test
-    fun `выставления пишутся по каждому игроку, кандидат не дублируется`() {
-        val vm = game()
-        vm.finishDeal(); vm.finishIntro(); vm.finishSpeechRound()
-        repeat(vm.s.nightSteps.size) { vm.nightNext() }
-        vm.startDay()
-        val alive = vm.s.alivePlayers
-        vm.nominate(alive[0].id, alive[3].id)
-        vm.nominate(alive[1].id, alive[3].id)
-        // Двое выставили одного: кандидат один, а выставивших двое.
-        assertEquals(listOf(alive[3].id), vm.s.candidates)
-        assertEquals(setOf(alive[0].id, alive[1].id), vm.s.nominatedBy(alive[3].id).toSet())
-
-        // Игрок передумал — его выставление снимается, кандидат остаётся от второго.
-        vm.clearNomination(alive[0].id)
-        assertEquals(listOf(alive[1].id), vm.s.nominatedBy(alive[3].id))
-
-        // Смена цели заменяет прежний выбор, а не добавляет второй.
-        vm.nominate(alive[1].id, alive[4].id)
-        assertEquals(listOf(alive[4].id), vm.s.candidates)
-    }
-
-    @Test
-    fun `день без выставленных уходит сразу в ночь`() {
-        val vm = game(doctor = false)
-        vm.finishDeal(); vm.finishIntro(); vm.finishSpeechRound()
-        repeat(vm.s.nightSteps.size) { vm.nightNext() }
-        vm.startDay()
-        vm.finishSpeechRound()
+        vm.finishDaySpeeches()
         assertEquals(Phase.NIGHT, vm.s.phase)
         assertEquals(2, vm.s.nightNumber)
     }
 
     @Test
-    fun `голосование выгоняет лидера и ведёт в ночь`() {
+    fun `перестрілка потім повторна нічия та підйом двох кандидатів`() {
         val vm = game()
-        vm.finishDeal(); vm.finishIntro(); vm.finishSpeechRound()
-        repeat(vm.s.nightSteps.size) { vm.nightNext() }
-        vm.startDay()
-        val alive = vm.s.alivePlayers
-        val candidate = alive.first { it.role == Role.CIVILIAN }
-        vm.nominate(alive[0].id, candidate.id)
-        vm.finishSpeechRound()
+        vm.finishDeal(); vm.finishFirstNight()
+        val c1 = vm.s.players[1].id
+        val c2 = vm.s.players[2].id
+        vm.nominate(0, c1)
+        vm.nominate(3, c2)
+        vm.finishDaySpeeches()
         assertEquals(Phase.VOTE, vm.s.phase)
-        vm.setVote(candidate.id, 5)
-        assertEquals(listOf(candidate.id), vm.voteLeaders)
-        vm.eliminate(candidate.id)
-        assertFalse(vm.s.player(candidate.id).alive)
-        assertEquals(Phase.NIGHT, vm.s.phase)
-    }
+        assertEquals(listOf(c1, c2), vm.s.voteCandidates)
 
-    @Test
-    fun `город побеждает когда чёрных не осталось`() {
-        val vm = game(players = 6, doctor = false, sheriff = false)
-        vm.finishDeal(); vm.finishIntro(); vm.finishSpeechRound()
-        repeat(vm.s.nightSteps.size) { vm.nightNext() }
-        vm.startDay()
-        val blacks = vm.s.players.filter { it.role.isBlack }
-        blacks.forEach { b ->
-            if (vm.s.winner == null) {
-                vm.nominate(vm.s.alivePlayers.first { !it.role.isBlack }.id, b.id)
-                vm.setVote(b.id, 3)
-                vm.eliminate(b.id)
-                if (vm.s.phase == Phase.NIGHT) {
-                    repeat(vm.s.nightSteps.size) { vm.nightNext() }
-                    if (vm.s.phase == Phase.MORNING) vm.startDay()
-                }
-            }
-        }
-        assertEquals(Faction.RED, vm.s.winner)
-        assertEquals(Phase.GAME_OVER, vm.s.phase)
-    }
-
-    @Test
-    fun `мафия побеждает при равенстве`() {
-        val vm = game(players = 6, doctor = false, sheriff = false)
-        vm.finishDeal(); vm.finishIntro(); vm.finishSpeechRound()
-        // Ночь за ночью мафия отстреливает мирных, пока не сравняется.
-        var guard = 0
-        while (vm.s.winner == null && guard++ < 20) {
-            if (vm.s.phase == Phase.NIGHT) {
-                val victim = vm.s.alivePlayers.firstOrNull { !it.role.isBlack }
-                vm.chooseNightTarget(Role.MAFIA, victim?.id)
-                repeat(vm.s.nightSteps.size) { vm.nightNext() }
-            }
-            if (vm.s.phase == Phase.MORNING) vm.startDay()
-            if (vm.s.phase == Phase.DAY) vm.finishSpeechRound()
-        }
-        assertEquals(Faction.BLACK, vm.s.winner)
-    }
-
-    @Test
-    fun `третий фол последнему говорящему переводит фазу и не софтлочит игру`() {
-        val vm = game(players = 6, doctor = false, sheriff = false)
-        vm.finishDeal(); vm.finishIntro()
-        // В INTRO_DAY доходим до последнего говорящего
-        while (vm.s.speechQueue().size > 1) {
-            vm.finishSpeech()
-        }
-        val lastSpeaker = vm.s.speakerId!!
-        assertEquals(1, vm.s.speechQueue().size)
-        // Выдаём 3 фола последнему спикеру
-        vm.addFoul(lastSpeaker)
-        vm.addFoul(lastSpeaker)
-        vm.addFoul(lastSpeaker)
-        // Игрок должен выбыть, а фаза должна автоматически смениться на NIGHT (для intro_day)
-        assertFalse(vm.s.player(lastSpeaker).alive)
-        assertEquals(Phase.NIGHT, vm.s.phase)
-    }
-
-    @Test
-    fun `третий фол последнему говорящему в день с выставлениями переводит в голосование`() {
-        val vm = game(players = 6, doctor = false, sheriff = false)
-        vm.finishDeal(); vm.finishIntro(); vm.finishSpeechRound()
-        // Ночь без жертв
-        repeat(vm.s.nightSteps.size) { vm.nightNext() }
-        vm.startDay()
-        val firstSpeaker = vm.s.speakerId!!
-        val nominee = vm.s.alivePlayers.first { it.id != firstSpeaker }
-        vm.nominate(firstSpeaker, nominee.id)
-        // Доходим до последнего говорящего
-        while (vm.s.speechQueue().size > 1) {
-            vm.finishSpeech()
-        }
-        val lastSpeaker = vm.s.speakerId!!
-        vm.addFoul(lastSpeaker); vm.addFoul(lastSpeaker); vm.addFoul(lastSpeaker)
-        assertFalse(vm.s.player(lastSpeaker).alive)
-        // Круг закрыт, есть выставленные -> должен начаться VOTE
+        // Перша нічия 5-5 -> перестрілка по 30 с
+        vm.setVote(c1, 5)
+        vm.setVote(c2, 5)
+        vm.submitVote()
+        assertEquals(Phase.REVOTE_SPEECH, vm.s.phase)
+        assertEquals(c1, vm.s.speakerId)
+        vm.finishRevoteSpeech()
+        assertEquals(c2, vm.s.speakerId)
+        vm.finishRevoteSpeech()
         assertEquals(Phase.VOTE, vm.s.phase)
-    }
 
-    @Test
-    fun `третий фол кандидату во время голосования убирает его из голосов и лидеров`() {
-        val vm = game(players = 6, doctor = false, sheriff = false)
-        vm.finishDeal(); vm.finishIntro(); vm.finishSpeechRound()
-        repeat(vm.s.nightSteps.size) { vm.nightNext() }
-        vm.startDay()
-        val c1 = vm.s.alivePlayers[0].id
-        val c2 = vm.s.alivePlayers[1].id
-        vm.nominate(c1, c1)
-        vm.nominate(c2, c2)
-        vm.finishSpeechRound()
-        assertEquals(Phase.VOTE, vm.s.phase)
-        vm.setVote(c1, 4)
-        vm.setVote(c2, 2)
-        assertEquals(listOf(c1), vm.voteLeaders)
-        // Кандидат c1 получает 3 фола
-        vm.addFoul(c1); vm.addFoul(c1); vm.addFoul(c1)
+        // Повторна нічия 5-5 між тими самими -> RAISE_VOTE
+        vm.setVote(c1, 5)
+        vm.setVote(c2, 5)
+        vm.submitVote()
+        assertEquals(Phase.RAISE_VOTE, vm.s.phase)
+
+        // Більшість (6 з 10) за підйом -> виходять обидва з останнім словом
+        vm.setRaiseVotesFor(6)
+        vm.submitRaiseVote()
+        assertEquals(Phase.LAST_SPEECH, vm.s.phase)
+        assertEquals(listOf(c1, c2), vm.s.lastSpeechQueue)
         assertFalse(vm.s.player(c1).alive)
-        // c1 должен быть удалён из votes и не быть лидером голосования
-        assertFalse(vm.s.votes.containsKey(c1))
-        assertEquals(listOf(c2), vm.voteLeaders)
-    }
-
-    @Test
-    fun `одновременная гибель всех игроков не объявляет победу города`() {
-        val vm = game(players = 4, doctor = false, sheriff = false, maniac = true)
-        vm.finishDeal(); vm.finishIntro(); vm.finishSpeechRound()
-        val black = vm.s.players.first { it.role.isBlack }.id
-        val maniac = vm.s.players.first { it.role == Role.MANIAC }.id
-        val reds = vm.s.players.filter { !it.role.isBlack && it.role != Role.MANIAC }
-        // Устраняем всех мирных через фолы
-        reds.forEach {
-            vm.addFoul(it.id); vm.addFoul(it.id); vm.addFoul(it.id)
-        }
-        // Мафия и маньяк стреляют друг в друга
-        vm.chooseNightTarget(Role.MAFIA, maniac)
-        vm.chooseNightTarget(Role.MANIAC, black)
-        repeat(vm.s.nightSteps.size) { vm.nightNext() }
-        assertEquals(0, vm.s.alivePlayers.size)
-        assertNull("Город не может победить, когда все мирные мертвы", vm.s.winner)
-        assertEquals(Phase.GAME_OVER, vm.s.phase)
-    }
-
-    @Test
-    fun `один на один мафия и маньяк не завершают игру победой мафии`() {
-        val vm = game(players = 4, doctor = false, sheriff = false, maniac = true)
-        vm.finishDeal(); vm.finishIntro(); vm.finishSpeechRound()
-        val reds = vm.s.players.filter { !it.role.isBlack && it.role != Role.MANIAC }
-        reds.forEach {
-            vm.addFoul(it.id); vm.addFoul(it.id); vm.addFoul(it.id)
-        }
-        assertEquals(2, vm.s.alivePlayers.size)
-        assertNull("При 1 мафии и 1 маньяке мафия не имеет большинства", vm.s.winner)
-    }
-
-    @Test
-    fun `таймер речи стартует, тикает и корректно останавливается`() {
-        var fakeTime = 1000L
-        var finished = false
-        val timer = CountdownTimer(
-            totalSeconds = 30,
-            clock = { fakeTime },
-            onFinished = { finished = true },
-        )
-        assertEquals(30, timer.remainingSeconds)
-        assertFalse(timer.isRunning)
-
-        timer.start()
-        assertTrue(timer.isRunning)
-
-        // Прошло 500мс — тика ещё нет
-        fakeTime += 500
-        assertFalse(timer.tick())
-        assertEquals(30, timer.remainingSeconds)
-
-        // Прошла 1 секунда
-        fakeTime += 500
-        assertTrue(timer.tick())
-        assertEquals(29, timer.remainingSeconds)
-
-        // Прошло сразу 10 секунд
-        fakeTime += 10000
-        assertTrue(timer.tick())
-        assertEquals(19, timer.remainingSeconds)
-
-        // Пауза
-        timer.pause()
-        assertFalse(timer.isRunning)
-        fakeTime += 5000
-        assertFalse(timer.tick())
-        assertEquals(19, timer.remainingSeconds)
-
-        // Доматываем до конца
-        timer.start()
-        fakeTime += 20000
-        assertTrue(timer.tick())
-        assertEquals(0, timer.remainingSeconds)
-        assertFalse(timer.isRunning)
-        assertTrue(timer.isFinished)
-        assertTrue(finished)
-
-        // Сброс
-        timer.reset()
-        assertEquals(30, timer.remainingSeconds)
-        assertFalse(timer.isRunning)
-        assertFalse(timer.isFinished)
-    }
-
-    @Test
-    fun `партия на 4 игрока с минимальным составом валидна`() {
-        val setup = Setup(
-            playerCount = 4,
-            withDoctor = false,
-            withSheriff = false,
-            withButterfly = false,
-            withManiac = false,
-            withDon = false,
-        )
-        assertTrue(setup.isValid)
-        assertEquals(1, setup.mafiaTotal)
-        assertEquals(3, setup.roleCounts[Role.CIVILIAN])
-    }
-
-    @Test
-    fun `партия на 20 игроков с максимальным составом валидна`() {
-        val setup = Setup(
-            playerCount = 20,
-            withDoctor = true,
-            withSheriff = true,
-            withButterfly = true,
-            withManiac = true,
-            withDon = true,
-        )
-        assertTrue(setup.isValid)
-        assertEquals(7, setup.mafiaTotal)
-        assertEquals(1, setup.roleCounts[Role.DON])
-        assertEquals(6, setup.roleCounts[Role.MAFIA])
-        assertEquals(1, setup.roleCounts[Role.DOCTOR])
-        assertEquals(1, setup.roleCounts[Role.SHERIFF])
-        assertEquals(1, setup.roleCounts[Role.BUTTERFLY])
-        assertEquals(1, setup.roleCounts[Role.MANIAC])
-        assertEquals(9, setup.roleCounts[Role.CIVILIAN])
-    }
-
-    @Test
-    fun `партия без спецролей корректно формирует шаги ночи`() {
-        val vm = game(players = 6, doctor = false, sheriff = false, butterfly = false, maniac = false)
-        vm.finishDeal(); vm.finishIntro(); vm.finishSpeechRound()
-        assertEquals(listOf(Role.MAFIA), vm.s.nightSteps.map { it.role })
-    }
-
-    @Test
-    fun `ничья на голосовании отображает нескольких лидеров`() {
-        val vm = game(players = 6, doctor = false, sheriff = false)
-        vm.finishDeal(); vm.finishIntro(); vm.finishSpeechRound()
-        repeat(vm.s.nightSteps.size) { vm.nightNext() }
-        vm.startDay()
-        val c1 = vm.s.alivePlayers[0].id
-        val c2 = vm.s.alivePlayers[1].id
-        vm.nominate(c1, c1)
-        vm.nominate(c2, c2)
-        vm.finishSpeechRound()
-        vm.setVote(c1, 2)
-        vm.setVote(c2, 2)
-        assertEquals(2, vm.voteLeaders.size)
-        assertTrue(vm.voteLeaders.contains(c1))
-        assertTrue(vm.voteLeaders.contains(c2))
-        vm.skipVote()
+        assertFalse(vm.s.player(c2).alive)
+        vm.finishLastSpeech()
+        assertEquals(c2, vm.s.speakerId)
+        vm.finishLastSpeech()
         assertEquals(Phase.NIGHT, vm.s.phase)
     }
 
     @Test
-    fun `backToSetup сохраняет состав и игроков после партии, а reset сбрасывает всё`() {
-        val vm = game(players = 5, doctor = false, sheriff = false)
-        vm.renamePlayer(0, "Алиса")
-        vm.renamePlayer(1, "Боб")
-        vm.finishDeal(); vm.finishIntro(); vm.finishSpeechRound()
-
-        // Возврат к настройкам сохраняет имена и состав стола
-        vm.backToSetup()
-        assertEquals(Phase.SETUP, vm.s.phase)
-        assertEquals(5, vm.s.setup.playerCount)
-        assertEquals("Алиса", vm.s.setup.names[0])
-        assertEquals("Боб", vm.s.setup.names[1])
-
-        // А reset() сбрасывает к дефолтным 10 игрокам
-        vm.reset()
-        assertEquals(10, vm.s.setup.playerCount)
-        assertFalse(vm.s.setup.names.contains("Алиса"))
+    fun `заборона підйому всіх гравців або 3 при 9`() {
+        assertTrue(isRaiseForbidden(aliveCount = 10, tiedCount = 10))
+        assertTrue(isRaiseForbidden(aliveCount = 9, tiedCount = 3))
+        assertTrue(isRaiseForbidden(aliveCount = 4, tiedCount = 4))
+        assertFalse(isRaiseForbidden(aliveCount = 10, tiedCount = 2))
+        assertFalse(isRaiseForbidden(aliveCount = 9, tiedCount = 2))
+        assertFalse(isRaiseForbidden(aliveCount = 4, tiedCount = 2))
     }
 
     @Test
-    fun `состояние игры сохраняется в SavedStateHandle и восстанавливается после смерти процесса`() {
-        val handle = SavedStateHandle()
-        val vm1 = GameViewModel(handle).apply {
-            updateSetup {
-                Setup(
-                    playerCount = 6,
-                    names = listOf("Игрок 1", "Игрок 2", "Игрок 3", "Игрок 4", "Игрок 5", "Игрок 6"),
-                    withDoctor = false,
-                    withSheriff = false,
-                )
+    fun `непоголосовані голоси можна віддати останньому кандидату`() {
+        val vm = game()
+        vm.finishDeal(); vm.finishFirstNight()
+        vm.nominate(0, 1)
+        vm.nominate(2, 3)
+        vm.finishDaySpeeches()
+        vm.setVote(1, 4)
+        assertEquals(6, vm.uncastVotes)
+        vm.assignRemainingVotesToLast()
+        assertEquals(0, vm.uncastVotes)
+        assertEquals(6, vm.s.votes[3])
+    }
+
+    @Test
+    fun `найкращий хід доступний у 2-гу ніч і скасовується якщо вибуло 2 гравці в день 1`() {
+        // Сценарій 1: 0 вибулих у день 1 -> BEST_MOVE після вбивства
+        val vm1 = game()
+        vm1.startNight2()
+        assertEquals(Phase.NIGHT, vm1.s.phase)
+        assertEquals(2, vm1.s.nightNumber)
+        val victim = vm1.s.players.first { it.role == Role.CIVILIAN }
+        vm1.chooseNightTarget(NightStepRole.MAFIA_SHOOT, victim.id)
+        repeat(vm1.s.nightSteps.size) { vm1.nightNext() }
+        assertEquals(Phase.BEST_MOVE, vm1.s.phase)
+        assertEquals(victim.id, vm1.s.bestMovePlayerId)
+
+        val blacks = vm1.s.players.filter { it.role.isBlack }
+        blacks.forEach { vm1.toggleBestMovePick(it.id) }
+        // Не більше 3 номерів
+        val extra = vm1.s.players.first { !it.role.isBlack && it.id != victim.id }
+        vm1.toggleBestMovePick(extra.id)
+        assertEquals(3, vm1.s.bestMovePicks.size)
+        assertEquals(3, vm1.s.bestMoveBlackHits)
+
+        vm1.finishBestMove()
+        assertEquals(Phase.MORNING, vm1.s.phase)
+        vm1.startDay()
+        assertEquals(Phase.LAST_SPEECH, vm1.s.phase)
+        vm1.finishLastSpeech()
+        assertEquals(Phase.DAY, vm1.s.phase)
+
+        // Сценарій 2: 2 гравці вибули в день 1 -> без BEST_MOVE
+        val vm2 = game()
+        vm2.finishDeal(); vm2.finishFirstNight()
+        vm2.nominate(0, 1)
+        vm2.nominate(2, 3)
+        vm2.finishDaySpeeches()
+        vm2.setVote(1, 5); vm2.setVote(3, 5); vm2.submitVote()
+        vm2.finishRevoteSpeech(); vm2.finishRevoteSpeech()
+        vm2.setVote(1, 5); vm2.setVote(3, 5); vm2.submitVote()
+        vm2.setRaiseVotesFor(6); vm2.submitRaiseVote()
+        vm2.finishLastSpeech(); vm2.finishLastSpeech()
+        assertEquals(2, vm2.s.removedBeforeNight2)
+        val v2 = vm2.s.alivePlayers.first { it.role == Role.CIVILIAN }
+        vm2.chooseNightTarget(NightStepRole.MAFIA_SHOOT, v2.id)
+        repeat(vm2.s.nightSteps.size) { vm2.nightNext() }
+        assertEquals(Phase.MORNING, vm2.s.phase)
+    }
+
+    @Test
+    fun `фоли ФІІМ 3 пропуск або 30 с при 3-4 живих та 4 вилучення без останнього слова і скасування голосування`() {
+        val vm = game()
+        vm.finishDeal(); vm.finishFirstNight()
+        val p0 = vm.s.players[0]
+        val p1 = vm.s.players[1]
+        vm.nominate(p0.id, p1.id)
+        vm.nominate(p1.id, 2)
+        // 3 фоли p1 -> пропустить наступну промову
+        repeat(3) { vm.addFoul(p1.id) }
+        assertTrue(vm.s.player(p1.id).speechSkipPending)
+        vm.finishSpeech()
+        assertEquals(p1.id, vm.s.speakerId)
+        assertTrue(vm.s.currentSpeakerSkippedForFoul)
+        assertFalse(vm.s.currentSpeakerReduced)
+
+        // 4-й фол p2 -> негайне вилучення без останнього слова, голосування дня скасовується!
+        val p2 = vm.s.players[2]
+        repeat(4) { vm.addFoul(p2.id) }
+        assertFalse(vm.s.player(p2.id).alive)
+        assertEquals("death_fouls", vm.s.player(p2.id).deathReasonKey)
+        assertEquals(Phase.DAY, vm.s.phase)
+        assertEquals(1, vm.s.skipVotesRemaining)
+
+        // Наприкінці дня голосування пропускається -> одразу ніч 2
+        vm.finishDaySpeeches()
+        assertEquals(Phase.NIGHT, vm.s.phase)
+        assertEquals(2, vm.s.nightNumber)
+        assertEquals(0, vm.s.skipVotesRemaining)
+    }
+
+    @Test
+    fun `три ночі поспіль без вибування дають нічию`() {
+        val vm = game()
+        vm.startNight2()
+        // Ніч 2: промах
+        vm.setMafiaMiss(true)
+        repeat(vm.s.nightSteps.size) { vm.nightNext() }
+        assertEquals(1, vm.s.idleNightCount)
+        assertEquals(Phase.MORNING, vm.s.phase)
+        vm.startDay()
+        vm.finishDaySpeeches() // без виставлень -> Ніч 3
+
+        // Ніч 3: промах
+        vm.setMafiaMiss(true)
+        repeat(vm.s.nightSteps.size) { vm.nightNext() }
+        assertEquals(2, vm.s.idleNightCount)
+        vm.startDay()
+        vm.finishDaySpeeches() // без виставлень -> Ніч 4
+
+        // Ніч 4: промах -> НІЧИЯ!
+        vm.setMafiaMiss(true)
+        repeat(vm.s.nightSteps.size) { vm.nightNext() }
+        assertEquals(Phase.GAME_OVER, vm.s.phase)
+        assertTrue(vm.s.isDraw)
+        assertNull(vm.s.winner)
+    }
+
+    @Test
+    fun `переможне голосування залишає останнє слово перед GAME_OVER`() {
+        val vm = game()
+        vm.finishDeal(); vm.finishFirstNight()
+        val blacks = vm.s.players.filter { it.role.isBlack }
+        // Залишаємо 1 чорного та 4 червоних (виводимо 2 чорних через DQ/голосування)
+        vm.disqualifyPlayer(blacks[0].id)
+        vm.disqualifyPlayer(blacks[1].id)
+        // Виставляємо останнього чорного на голосування на день 3 (після пропущених голосувань)
+        var guard = 0
+        while (vm.s.phase != Phase.VOTE && guard++ < 40) {
+            if (vm.s.phase == Phase.DAY) {
+                val speaker = vm.s.speakerId!!
+                if (speaker != blacks[2].id && vm.s.nominatedBy(blacks[2].id) == null) {
+                    vm.nominate(speaker, blacks[2].id)
+                }
+                vm.finishSpeech()
+            } else if (vm.s.phase == Phase.NIGHT) {
+                vm.setMafiaMiss(true)
+                repeat(vm.s.nightSteps.size) { vm.nightNext() }
+            } else if (vm.s.phase == Phase.MORNING) {
+                vm.startDay()
             }
-            startDeal()
-            dealNext() // просмотрен 1-й игрок
-            addFoul(s.players[0].id)
-            addFoul(s.players[0].id) // 2 фола игроку 0
         }
-        assertEquals(1, vm1.s.dealIndex)
-        assertEquals(2, vm1.s.player(vm1.s.players[0].id).fouls)
-        assertEquals(Phase.DEAL, vm1.s.phase)
-
-        // Имитируем смерть процесса: создаём новый экземпляр ViewModel с тем же SavedStateHandle
-        val vm2 = GameViewModel(handle)
-        assertEquals(vm1.s.phase, vm2.s.phase)
-        assertEquals(vm1.s.dealIndex, vm2.s.dealIndex)
-        assertEquals(vm1.s.players.size, vm2.s.players.size)
-        assertEquals(2, vm2.s.player(vm2.s.players[0].id).fouls)
-        assertEquals(vm1.s.setup.playerCount, vm2.s.setup.playerCount)
-        assertEquals(vm1.s.log.size, vm2.s.log.size)
+        assertEquals(Phase.VOTE, vm.s.phase)
+        vm.setVote(blacks[2].id, 8)
+        vm.submitVote()
+        assertEquals(Phase.LAST_SPEECH, vm.s.phase)
+        assertEquals(Faction.RED, vm.s.winner)
+        vm.finishLastSpeech()
+        assertEquals(Phase.GAME_OVER, vm.s.phase)
+        vm.gameOverBack()
+        assertEquals(Phase.LAST_SPEECH, vm.s.phase)
     }
 
     @Test
-    fun `шаги назад работают для раздачи, знакомства и ночи`() {
-        val vm = game(players = 6, doctor = false, sheriff = false)
-        // Раздача: шаг вперёд и назад
-        assertEquals(0, vm.s.dealIndex)
-        vm.dealBack() // на 0 не уходит в минус
-        assertEquals(0, vm.s.dealIndex)
+    fun `ППК миттєво завершує гру перемогою суперників`() {
+        val vm = game()
+        vm.finishDeal(); vm.finishFirstNight()
+        vm.awardOppositeTeamVictory(Faction.RED)
+        assertEquals(Phase.GAME_OVER, vm.s.phase)
+        assertEquals(Faction.BLACK, vm.s.winner)
+        assertTrue(vm.s.ppkReason)
+    }
+
+    @Test
+    fun `крок назад працює на всіх основних етапах`() {
+        val vm = game()
         vm.dealNext()
-        assertEquals(1, vm.s.dealIndex)
         vm.dealBack()
         assertEquals(0, vm.s.dealIndex)
 
-        // Знакомство: шаг вперёд и назад
         vm.finishDeal()
-        assertEquals(Phase.INTRO_NIGHT, vm.s.phase)
-        assertEquals(0, vm.s.introStepIndex)
-        vm.introBack()
-        assertEquals(0, vm.s.introStepIndex)
-        vm.introNext()
-        assertEquals(1, vm.s.introStepIndex)
-        vm.introBack()
-        assertEquals(0, vm.s.introStepIndex)
+        vm.firstNightNext()
+        vm.firstNightBack()
+        assertEquals(0, vm.s.firstNightStepIndex)
 
-        // Ночь: шаг вперёд и назад
-        vm.finishIntro(); vm.finishSpeechRound()
+        vm.finishFirstNight()
+        val s0 = vm.s.speakerId!!
+        vm.finishSpeech()
+        vm.speechBack()
+        assertEquals(s0, vm.s.speakerId)
+        vm.speechBack()
+        assertEquals(Phase.FIRST_NIGHT, vm.s.phase)
+
+        vm.firstNightNext()
+        val victim = vm.s.players.first { it.role == Role.CIVILIAN }
+        vm.finishDaySpeeches()
+        vm.chooseNightTarget(NightStepRole.MAFIA_SHOOT, victim.id)
+        repeat(vm.s.nightSteps.size) { vm.nightNext() }
+        assertEquals(Phase.BEST_MOVE, vm.s.phase)
+        vm.bestMoveBack()
         assertEquals(Phase.NIGHT, vm.s.phase)
-        assertEquals(0, vm.s.nightStepIndex)
-        vm.nightBack()
-        assertEquals(0, vm.s.nightStepIndex)
-        if (vm.s.nightSteps.size > 1) {
-            vm.nightNext()
-            assertEquals(1, vm.s.nightStepIndex)
-            vm.nightBack()
-            assertEquals(0, vm.s.nightStepIndex)
-        }
+        assertTrue(vm.s.player(victim.id).alive)
     }
 
     @Test
-    fun `экраны с тайными ролями требуют FLAG_SECURE`() {
-        assertTrue(SecurityUtils.isSecureScreen(Phase.DEAL, cheatOpen = false))
-        assertTrue(SecurityUtils.isSecureScreen(Phase.INTRO_NIGHT, cheatOpen = false))
-        assertTrue(SecurityUtils.isSecureScreen(Phase.NIGHT, cheatOpen = false))
+    fun `стан гри зберігається в SavedStateHandle`() {
+        val handle = SavedStateHandle()
+        val vm1 = GameViewModel(handle).apply {
+            startDeal()
+            dealNext()
+            addFoul(s.players[0].id)
+            addFoul(s.players[0].id)
+        }
+        val vm2 = GameViewModel(handle)
+        assertEquals(vm1.s.phase, vm2.s.phase)
+        assertEquals(vm1.s.dealIndex, vm2.s.dealIndex)
+        assertEquals(2, vm2.s.player(vm2.s.players[0].id).fouls)
+    }
 
-        assertFalse(SecurityUtils.isSecureScreen(Phase.SETUP, cheatOpen = false))
+    @Test
+    fun `таймер коректно стартує і зупиняється`() {
+        var now = 1000L
+        var done = false
+        val timer = CountdownTimer(FiimRules.BEST_MOVE_SECONDS, clock = { now }, onFinished = { done = true })
+        timer.start()
+        now += 20_000L
+        assertTrue(timer.tick())
+        assertEquals(0, timer.remainingSeconds)
+        assertTrue(done)
+    }
+
+    @Test
+    fun `екрани з таємними ролями вимагають FLAG_SECURE`() {
+        assertTrue(SecurityUtils.isSecureScreen(Phase.DEAL, cheatOpen = false))
+        assertTrue(SecurityUtils.isSecureScreen(Phase.FIRST_NIGHT, cheatOpen = false))
+        assertTrue(SecurityUtils.isSecureScreen(Phase.NIGHT, cheatOpen = false))
         assertFalse(SecurityUtils.isSecureScreen(Phase.DAY, cheatOpen = false))
         assertFalse(SecurityUtils.isSecureScreen(Phase.VOTE, cheatOpen = false))
-        assertFalse(SecurityUtils.isSecureScreen(Phase.MORNING, cheatOpen = false))
-        assertFalse(SecurityUtils.isSecureScreen(Phase.GAME_OVER, cheatOpen = false))
-
-        assertTrue(SecurityUtils.isSecureScreen(Phase.SETUP, cheatOpen = true))
+        assertFalse(SecurityUtils.isSecureScreen(Phase.LAST_SPEECH, cheatOpen = false))
         assertTrue(SecurityUtils.isSecureScreen(Phase.DAY, cheatOpen = true))
-        assertTrue(SecurityUtils.isSecureScreen(Phase.VOTE, cheatOpen = true))
     }
 
     @Test
-    fun `контраст цвета ошибки ErrorRed соответствует стандарту WCAG AA не менее 4_5 к 1`() {
-        fun relLuminance(color: androidx.compose.ui.graphics.Color): Double {
-            fun ch(c: Float): Double {
-                val d = c.toDouble()
+    fun `контраст ErrorRed не нижче WCAG AA 4_5 до 1`() {
+        fun lum(c: androidx.compose.ui.graphics.Color): Double {
+            fun ch(v: Float): Double {
+                val d = v.toDouble()
                 return if (d <= 0.03928) d / 12.92 else Math.pow((d + 0.055) / 1.055, 2.4)
             }
-            return 0.2126 * ch(color.red) + 0.7152 * ch(color.green) + 0.0722 * ch(color.blue)
+            return 0.2126 * ch(c.red) + 0.7152 * ch(c.green) + 0.0722 * ch(c.blue)
         }
-
-        fun contrastRatio(c1: androidx.compose.ui.graphics.Color, c2: androidx.compose.ui.graphics.Color): Double {
-            val l1 = relLuminance(c1)
-            val l2 = relLuminance(c2)
-            val lighter = Math.max(l1, l2)
-            val darker = Math.min(l1, l2)
-            return (lighter + 0.05) / (darker + 0.05)
+        fun ratio(a: androidx.compose.ui.graphics.Color, b: androidx.compose.ui.graphics.Color): Double {
+            val l1 = lum(a); val l2 = lum(b)
+            return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
         }
+        assertTrue(ratio(ErrorRed, Ink) >= 4.5)
+        assertTrue(ratio(ErrorRed, Surface1) >= 4.5)
+        assertTrue(ratio(ErrorRed, Surface2) >= 4.5)
+    }
 
-        val contrastWithInk = contrastRatio(ErrorRed, Ink)
-        val contrastWithSurface1 = contrastRatio(ErrorRed, Surface1)
-        val contrastWithSurface2 = contrastRatio(ErrorRed, Surface2)
+    @Test
+    fun `сума голосів не може перевищувати кількість живих гравців`() {
+        val vm = game()
+        vm.finishDeal(); vm.finishFirstNight()
+        vm.nominate(0, 1)
+        vm.nominate(2, 3)
+        vm.finishDaySpeeches()
+        assertEquals(Phase.VOTE, vm.s.phase)
 
-        assertTrue("Контраст на Ink ($contrastWithInk) должен быть >= 4.5", contrastWithInk >= 4.5)
-        assertTrue("Контраст на Surface1 ($contrastWithSurface1) должен быть >= 4.5", contrastWithSurface1 >= 4.5)
-        assertTrue("Контраст на Surface2 ($contrastWithSurface2) должен быть >= 4.5", contrastWithSurface2 >= 4.5)
+        vm.setVote(1, 7)
+        assertEquals(7, vm.s.votes[1])
+        assertEquals(3, vm.uncastVotes)
+
+        // Спроба поставити 6 на другого кандидата має обрізатися до 3
+        vm.setVote(3, 6)
+        assertEquals(3, vm.s.votes[3])
+        assertEquals(10, vm.totalCastVotes)
+        assertEquals(0, vm.uncastVotes)
+
+        // Збільшення першого кандидата при 0 залишку нічого не міняє
+        vm.setVote(1, 8)
+        assertEquals(7, vm.s.votes[1])
+        assertEquals(10, vm.totalCastVotes)
+    }
+
+    @Test
+    fun `початок кожного дня зсувається від фактичного першого мовця попереднього дня (§4_3_2)`() {
+        val vm = game()
+        vm.finishDeal(); vm.finishFirstNight()
+        // День 1: починає №1 (id=0)
+        assertEquals(0, vm.s.speakerId)
+        // Вилучаємо №2 (id=1) за 4-й фол до дня 2
+        vm.disqualifyPlayer(1)
+        vm.finishDaySpeeches() // голосування пропущено -> ніч 2
+        vm.setMafiaMiss(true)
+        repeat(vm.s.nightSteps.size) { vm.nightNext() }
+        vm.startDay()
+        // День 2: №2 мертвий, тож починає №3 (id=2)
+        assertEquals(2, vm.s.speakerId)
+        vm.finishDaySpeeches() // ніч 3
+        vm.setMafiaMiss(true)
+        repeat(vm.s.nightSteps.size) { vm.nightNext() }
+        vm.startDay()
+        // День 3: має починати №4 (id=3), а не №3 знову!
+        assertEquals(3, vm.s.speakerId)
+    }
+
+    @Test
+    fun `лог партії починається з усіх 10 ролей і фіксує перевірки та голосування`() {
+        val vm = game()
+        val roleLines = vm.s.log.filter { it.key == "log_deal_role" }
+        assertEquals(10, roleLines.size)
+
+        vm.finishDeal(); vm.finishFirstNight()
+        val civ = vm.s.alivePlayers.filter { it.role == Role.CIVILIAN }
+        val nom1 = vm.s.alivePlayers.first { it.id != civ[0].id }
+        val nom2 = vm.s.alivePlayers.first { it.id != civ[1].id && it.id != nom1.id }
+        vm.nominate(nom1.id, civ[0].id)
+        vm.nominate(nom2.id, civ[1].id)
+        vm.finishDaySpeeches()
+        vm.setVote(civ[0].id, 6); vm.setVote(civ[1].id, 4); vm.submitVote()
+        assertTrue(vm.s.log.any { it.key == "log_vote_tally" })
+        vm.finishLastSpeech()
+
+        val sheriffTarget = vm.s.alivePlayers.first { it.role != Role.SHERIFF }.id
+        val donTarget = vm.s.alivePlayers.first { it.role != Role.DON }.id
+        vm.setMafiaMiss(true)
+        vm.chooseNightTarget(NightStepRole.DON_CHECK, donTarget)
+        vm.chooseNightTarget(NightStepRole.SHERIFF_CHECK, sheriffTarget)
+        repeat(vm.s.nightSteps.size) { vm.nightNext() }
+        assertTrue(vm.s.log.any { it.key == "log_don_found" || it.key == "log_don_miss" })
+        assertTrue(vm.s.log.any { it.key == "log_sheriff_check" })
+    }
+
+    @Test
+    fun `список гравців, історія партій і турнірна таблиця ФІІМ рахуються точно`() {
+        val memStore = object : com.serg.mafia.data.MafiaStore {
+            var r: List<String> = emptyList()
+            var h: List<com.serg.mafia.model.GameRecord> = emptyList()
+            override fun loadRoster(): List<String> = r
+            override fun saveRoster(names: List<String>) { r = names }
+            override fun loadHistory(): List<com.serg.mafia.model.GameRecord> = h
+            override fun saveHistory(records: List<com.serg.mafia.model.GameRecord>) { h = records }
+        }
+        val vm = GameViewModel(store = memStore)
+        vm.selectPlayerForSeat(0, "Аліса")
+        vm.selectPlayerForSeat(1, "Боб")
+        assertTrue("Аліса" in vm.roster)
+        assertTrue("Боб" in vm.roster)
+        vm.startDeal()
+        vm.awardOppositeTeamVictory(Faction.RED) // Чорні перемогли (ППК)
+        assertEquals(1, vm.history.size)
+
+        // Перевіряємо підрахунок балів ФІІМ:
+        // Червоний з НХ (3 чорних = +0.7), DQ (−0.8), ППК (−1.0 блокує дод. бал судді!), компенсація на 4 іграх
+        val basePlayers = listOf(
+            com.serg.mafia.model.GamePlayerRecord(
+                seat = 1, name = "Аліса", role = Role.CIVILIAN, aliveAtEnd = false, fouls = 0,
+                killedFirstShootingNight = true, judgeBonus = 0.5,
+            ),
+            com.serg.mafia.model.GamePlayerRecord(
+                seat = 2, name = "Боб", role = Role.DON, aliveAtEnd = true, fouls = 0,
+                ppkOffender = true, judgeBonus = 1.0, // має бути заблоковано §8.6.3
+            ),
+            com.serg.mafia.model.GamePlayerRecord(
+                seat = 3, name = "Віка", role = Role.MAFIA, aliveAtEnd = false, fouls = 4,
+                removedByFoulOrDq = true,
+            ),
+        )
+        val g1 = com.serg.mafia.model.GameRecord(
+            id = "g1", timestampMs = 1L, winner = Faction.BLACK, isDraw = false, ppkReason = false,
+            bestMovePlayerName = "Аліса", bestMovePlayerRole = Role.CIVILIAN,
+            bestMoveSeats = listOf(2, 3, 4), bestMoveBlackHits = 3,
+            players = basePlayers, log = emptyList(),
+        )
+        // Аліса: 0.3 (поразка) + 0.7 (НХ 3/3) + 0.5 (суддя) = 1.5
+        assertEquals(1.5, g1.gameTotalWithoutComp(basePlayers[0]), 1e-6)
+        // Боб: 1.3 (перемога чорних) - 1.0 (ППК) + 0.0 (суддя заблоковано!) = 0.3
+        assertEquals(0.3, g1.gameTotalWithoutComp(basePlayers[1]), 1e-6)
+        // Віка: 1.3 (перемога чорних) - 0.8 (вилучення) = 0.5
+        assertEquals(0.5, g1.gameTotalWithoutComp(basePlayers[2]), 1e-6)
+
+        // Чорний гравець не отримує бонус за НХ (§8.2.4)
+        val gBlackBm = g1.copy(bestMovePlayerName = "Боб", bestMovePlayerRole = Role.DON)
+        assertEquals(0.0, gBlackBm.bestMoveBonus(basePlayers[1]), 1e-6)
+
+        // Нічия: кожен отримує 0.3, але живі за столом отримують малий штраф −0.3 (§8.1.3)
+        val drawGame = g1.copy(winner = null, isDraw = true)
+        assertEquals(0.0, drawGame.gameTotalWithoutComp(basePlayers[1].copy(ppkOffender = false, judgeBonus = 0.5)), 1e-6)
+
+        // Компенсація Ci (§8.7): 4 гри, 2 вбивства в 1-шу відстрільну ніч при поразці червоних -> B=round(1.6)=2, Ci=0.5, 2*0.5=1.0
+        val compGames = List(4) { i ->
+            com.serg.mafia.model.GameRecord(
+                id = "c$i", timestampMs = i.toLong(), winner = Faction.BLACK, isDraw = false, ppkReason = false,
+                players = listOf(
+                    com.serg.mafia.model.GamePlayerRecord(
+                        seat = 1, name = "Аліса", role = Role.CIVILIAN, aliveAtEnd = i >= 2, fouls = 0,
+                        killedFirstShootingNight = i < 2,
+                    ),
+                ),
+                log = emptyList(),
+            )
+        }
+        val standings = com.serg.mafia.model.computeStandings(compGames)
+        val alice = standings.first { it.name == "Аліса" }
+        assertEquals(1.0, alice.compensationPoints, 1e-6)
+        assertEquals(1.2 + 1.0, alice.totalPoints, 1e-6)
+    }
+
+    @Test
+    fun `дискваліфікація під час останнього слова після вирішального ходу не обриває промову (§7_9)`() {
+        val vm = game()
+        vm.finishDeal(); vm.finishFirstNight()
+        val blacks = vm.s.players.filter { it.role.isBlack }
+        vm.disqualifyPlayer(blacks[0].id)
+        vm.disqualifyPlayer(blacks[1].id)
+        var guard = 0
+        while (vm.s.phase != Phase.VOTE && guard++ < 40) {
+            if (vm.s.phase == Phase.DAY) {
+                val sp = vm.s.speakerId!!
+                if (sp != blacks[2].id && vm.s.nominatedBy(blacks[2].id) == null) vm.nominate(sp, blacks[2].id)
+                vm.finishSpeech()
+            } else if (vm.s.phase == Phase.NIGHT) {
+                vm.setMafiaMiss(true); repeat(vm.s.nightSteps.size) { vm.nightNext() }
+            } else if (vm.s.phase == Phase.MORNING) {
+                vm.startDay()
+            }
+        }
+        vm.setVote(blacks[2].id, vm.s.alivePlayers.size)
+        vm.submitVote()
+        assertEquals(Phase.LAST_SPEECH, vm.s.phase)
+        assertEquals(Faction.RED, vm.s.winner)
+
+        val loudRed = vm.s.alivePlayers.first()
+        vm.disqualifyPlayer(loudRed.id)
+        // Останнє слово НЕ перервалося, результат не змінився, а гравець отримав DQ!
+        assertEquals(Phase.LAST_SPEECH, vm.s.phase)
+        assertEquals(Faction.RED, vm.s.winner)
+        assertFalse(vm.s.player(loudRed.id).alive)
+        assertEquals("death_dq", vm.s.player(loudRed.id).deathReasonKey)
+    }
+
+    @Test
+    fun `ніч 2+ має вільну посадку і фіксує дії у повітря та проспав`() {
+        val vm = game()
+        assertEquals(NightStepRole.FREE_SEATING, vm.s.nightSteps.last())
+        assertEquals(4, vm.s.nightSteps.size)
+
+        vm.finishDeal(); vm.finishFirstNight()
+        val civ = vm.s.alivePlayers.filter { it.role == Role.CIVILIAN }
+        val nominator = vm.s.alivePlayers.first { it.id != civ[0].id }
+        val nominator2 = vm.s.alivePlayers.first { it.id != civ[1].id && it.id != nominator.id }
+        vm.nominate(nominator.id, civ[0].id)
+        vm.nominate(nominator2.id, civ[1].id)
+        vm.finishDaySpeeches()
+        vm.setVote(civ[0].id, 6); vm.setVote(civ[1].id, 4); vm.submitVote()
+        vm.finishLastSpeech()
+
+        assertEquals(Phase.NIGHT, vm.s.phase)
+        vm.setMafiaAir(true)
+        assertTrue(vm.s.night.mafiaAir)
+        assertNull(vm.s.night.mafiaTarget)
+        assertFalse(vm.s.night.mafiaMissed)
+
+        vm.setDonSpecial(skipped = true)
+        vm.setSheriffSpecial(air = true)
+        repeat(vm.s.nightSteps.size) { vm.nightNext() }
+
+        assertEquals(Phase.MORNING, vm.s.phase)
+        assertNull(vm.s.lastNight.killedId)
+        assertTrue(vm.s.log.any { it.key == "log_mafia_air" })
+        assertTrue(vm.s.log.any { it.key == "log_don_skipped" })
+        assertTrue(vm.s.log.any { it.key == "log_sheriff_air" })
+    }
+
+    @Test
+    fun `таймери окремо зберігають день 1 та інші дні через MafiaStore`() {
+        val memStore = object : com.serg.mafia.data.MafiaStore {
+            var r: List<String> = emptyList()
+            var h: List<com.serg.mafia.model.GameRecord> = emptyList()
+            var t: com.serg.mafia.model.TimerConfig = com.serg.mafia.model.TimerConfig()
+            override fun loadRoster(): List<String> = r
+            override fun saveRoster(names: List<String>) { r = names }
+            override fun loadHistory(): List<com.serg.mafia.model.GameRecord> = h
+            override fun saveHistory(records: List<com.serg.mafia.model.GameRecord>) { h = records }
+            override fun loadTimers(): com.serg.mafia.model.TimerConfig = t
+            override fun saveTimers(config: com.serg.mafia.model.TimerConfig) { t = config }
+        }
+        val vm = GameViewModel(store = memStore)
+        vm.updateTimers(vm.s.setup.timers.copy(day1SpeechSeconds = 45, daySpeechSeconds = 60, freeSeatingSeconds = 20))
+        assertEquals(45, memStore.t.day1SpeechSeconds)
+        assertEquals(60, memStore.t.daySpeechSeconds)
+        assertEquals(20, memStore.t.freeSeatingSeconds)
+        vm.resetTimers()
+        assertEquals(60, memStore.t.day1SpeechSeconds)
+        assertEquals(30, memStore.t.freeSeatingSeconds)
+    }
+
+    @Test
+    fun `некласичні налаштування тримають Дона=1, мафію до половини і мирних останніми`() {
+        val vm = GameViewModel()
+        vm.updateSetup {
+            it.copy(
+                nonClassic = true,
+                totalPlayers = 12,
+                mafiaCount = 99, // має обрізатись до 6 (половина від 12)
+                hasSheriff = true,
+                hasDoctor = true,
+                hasAvenger = true,
+                hasButterflyRed = true,
+                hasButterflyBlack = true,
+                hasButterflyMafia = true,
+            )
+        }
+        val st = vm.s.setup
+        assertEquals(12, st.playerCount)
+        assertEquals(1, st.roleCounts[Role.DON])
+        assertEquals(5, st.activeMafiaCount) // 12 - (1+1+1+1+1+1+1) = 5 максимум при 7 спецролях
+        assertEquals(Role.CIVILIAN, st.roleCounts.keys.last())
+        assertEquals(0, st.civilianCount)
+
+        // Додавання 2 мирних збільшує стіл до 14
+        vm.updateSetup { it.copy(totalPlayers = it.fixedNonCivCount + 2) }
+        assertEquals(14, vm.s.setup.playerCount)
+        assertEquals(2, vm.s.setup.civilianCount)
+    }
+
+    @Test
+    fun `симетричне блокування метеликів не залежить від порядку прокидання`() {
+        val players = listOf(
+            com.serg.mafia.model.Player(0, "Ч.мет", Role.BUTTERFLY_RED),
+            com.serg.mafia.model.Player(1, "Чр.мет", Role.BUTTERFLY_BLACK),
+            com.serg.mafia.model.Player(2, "Шериф", Role.SHERIFF),
+            com.serg.mafia.model.Player(3, "Дон", Role.DON),
+        )
+        // Кейс 1: Ч.мет -> Чр.мет, Чр.мет -> Шериф ⇒ Чр.мет заблокована, Шериф НЕ заблокований!
+        val g1 = com.serg.mafia.model.GameState(
+            setup = com.serg.mafia.model.Setup(nonClassic = true),
+            players = players,
+            night = com.serg.mafia.model.NightActions(
+                butterflyRedTarget = 1,
+                butterflyBlackTarget = 2,
+            ),
+        )
+        val (blockedBf1, eff1) = g1.computeButterflyBlocks()
+        assertEquals(setOf(1), blockedBf1)
+        assertEquals(setOf(1), eff1)
+        assertFalse(g1.isStepBlocked(NightStepRole.SHERIFF_CHECK))
+
+        // Кейс 2: взаємний блок Ч.мет -> Чр.мет і Чр.мет -> Ч.мет ⇒ обидві не спрацьовують!
+        val g2 = g1.copy(
+            night = com.serg.mafia.model.NightActions(
+                butterflyRedTarget = 1,
+                butterflyBlackTarget = 0,
+            ),
+        )
+        val (blockedBf2, eff2) = g2.computeButterflyBlocks()
+        assertEquals(setOf(0, 1), blockedBf2)
+        assertTrue(eff2.isEmpty())
+    }
+
+    @Test
+    fun `лікар рятує, месник вбиває, а метелик-мафіозі стає мафією коли всі мафії вибули`() {
+        val vm = GameViewModel()
+        vm.updateSetup {
+            it.copy(
+                nonClassic = true,
+                totalPlayers = 8,
+                mafiaCount = 0, // лише 1 Дон
+                hasSheriff = true,
+                hasDoctor = true,
+                hasAvenger = true,
+                hasButterflyRed = false,
+                hasButterflyBlack = true,
+                hasButterflyMafia = true,
+            )
+        }
+        vm.startDeal()
+        vm.finishDeal()
+        vm.finishFirstNight()
+
+        // Знаходимо Дона і голосуємо його в 1-й день → метелик-мафіозі має стати мафією, чорні НЕ програють!
+        val don = vm.s.players.first { it.role == Role.DON }
+        val bfMafia = vm.s.players.first { it.role == Role.BUTTERFLY_MAFIA }
+        val otherCiv = vm.s.alivePlayers.first { it.id != don.id && it.role == Role.CIVILIAN }
+        val voter1 = vm.s.alivePlayers.first { it.id != don.id && it.id != otherCiv.id }
+        val voter2 = vm.s.alivePlayers.first { it.id != don.id && it.id != voter1.id && it.id != otherCiv.id }
+        vm.nominate(voter1.id, don.id)
+        vm.nominate(voter2.id, otherCiv.id)
+        vm.finishDaySpeeches()
+        vm.setVote(don.id, vm.s.alivePlayers.size - 1)
+        vm.setVote(otherCiv.id, 1)
+        vm.submitVote()
+
+        assertTrue(vm.s.player(bfMafia.id).promotedToMafia)
+        assertTrue(vm.s.player(bfMafia.id).isActingMafia)
+        assertFalse(vm.s.player(bfMafia.id).isActingButterfly)
+        assertNull(vm.s.winner) // чорні ще живі через промоушн!
+        vm.finishLastSpeech()
+
+        // Вночі промотована метелик-мафіозі стріляє в target1, Месник у target2, Лікар лікує target1 → помирає ЛИШЕ target2!
+        assertEquals(Phase.NIGHT, vm.s.phase)
+        val targets = vm.s.alivePlayers.filter { it.role == Role.CIVILIAN }
+        val savedTarget = targets[0]
+        val avengerTarget = targets[1]
+        vm.chooseNightTarget(NightStepRole.MAFIA_SHOOT, savedTarget.id)
+        vm.chooseNightTarget(NightStepRole.DOCTOR_HEAL, savedTarget.id)
+        vm.chooseNightTarget(NightStepRole.AVENGER_KILL, avengerTarget.id)
+        vm.setNightSpecial(NightStepRole.BUTTERFLY_BLACK, skipped = true)
+        vm.setNightSpecial(NightStepRole.SHERIFF_CHECK, skipped = true)
+        repeat(vm.s.nightSteps.size) { vm.nightNext() }
+
+        assertEquals(Phase.MORNING, vm.s.phase)
+        assertEquals(listOf(avengerTarget.id), vm.s.lastNight.killedIds)
+        assertTrue(vm.s.player(savedTarget.id).alive)
+        assertFalse(vm.s.player(avengerTarget.id).alive)
+    }
+
+    @Test
+    fun `некласичні ігри не нараховують бали ФІІМ але йдуть у загальну статистику`() {
+        val classic = com.serg.mafia.model.GameRecord(
+            id = "c1",
+            timestampMs = 1L,
+            winner = Faction.RED,
+            isDraw = false,
+            ppkReason = false,
+            isNonClassic = false,
+            players = listOf(com.serg.mafia.model.GamePlayerRecord(1, "Олег", Role.CIVILIAN, true, 0)),
+            log = emptyList(),
+        )
+        val nonClassic = com.serg.mafia.model.GameRecord(
+            id = "nc1",
+            timestampMs = 2L,
+            winner = Faction.RED,
+            isDraw = false,
+            ppkReason = false,
+            isNonClassic = true,
+            players = listOf(com.serg.mafia.model.GamePlayerRecord(1, "Олег", Role.AVENGER, true, 0)),
+            log = emptyList(),
+        )
+        val standings = com.serg.mafia.model.computeStandings(listOf(classic, nonClassic))
+        assertEquals(1, standings.size)
+        assertEquals(1, standings[0].games) // тільки класична!
+        assertEquals(1.3, standings[0].totalPoints, 1e-9)
+
+        val stats = com.serg.mafia.model.computeOverallStats(listOf(classic, nonClassic))
+        assertEquals(1, stats.size)
+        assertEquals(2, stats[0].games) // обидві!
+        assertEquals(1, stats[0].classicGames)
+        assertEquals(1, stats[0].nonClassicGames)
+        assertEquals(100, stats[0].winRatePercent)
+    }
+
+    @Test
+    fun `у ніч знайомства некласики прокидаються всі активні ролі, а метелики окремо від мафії`() {
+        val vm = GameViewModel()
+        vm.updateSetup {
+            it.copy(
+                nonClassic = true,
+                totalPlayers = 10,
+                mafiaCount = 1,
+                hasSheriff = true,
+                hasDoctor = true,
+                hasAvenger = true,
+                hasButterflyRed = true,
+                hasButterflyBlack = true,
+                hasButterflyMafia = true,
+            )
+        }
+        vm.startDeal()
+        vm.finishDeal()
+        assertEquals(
+            listOf(
+                com.serg.mafia.model.FirstNightStep.BUTTERFLY_RED_MARK,
+                com.serg.mafia.model.FirstNightStep.BUTTERFLY_BLACK_MARK,
+                com.serg.mafia.model.FirstNightStep.BUTTERFLY_MAFIA_MARK,
+                com.serg.mafia.model.FirstNightStep.MAFIA_INTRO,
+                com.serg.mafia.model.FirstNightStep.DON_MARK,
+                com.serg.mafia.model.FirstNightStep.SHERIFF_MARK,
+                com.serg.mafia.model.FirstNightStep.DOCTOR_MARK,
+                com.serg.mafia.model.FirstNightStep.AVENGER_MARK,
+                com.serg.mafia.model.FirstNightStep.FREE_SEATING,
+            ),
+            vm.s.firstNightSteps,
+        )
+        // Чорний метелик і непромотований метелик-мафіозі НЕ належать до діючої мафії!
+        assertEquals(2, vm.s.players.count { it.isActingMafia }) // лише Дон + 1 Мафія
+    }
+
+    @Test
+    fun `випадковий перший мовець 1-го дня реально говорить першим і зсувається на наступний день`() {
+        val vm = GameViewModel()
+        vm.updateSetup {
+            it.copy(
+                nonClassic = true,
+                totalPlayers = 8,
+                mafiaCount = 1,
+                dayStartOrder = com.serg.mafia.model.DayStartOrder.RANDOM_FIRST_THEN_SHIFT,
+            )
+        }
+        vm.startDeal()
+        vm.finishDeal()
+        vm.finishFirstNight()
+        val day1First = vm.s.lastDayFirstSpeakerId!!
+        assertEquals(day1First, vm.s.speakerId)
+        assertEquals(day1First, vm.s.speechQueue().first().id)
+        vm.finishDaySpeeches()
+        vm.setMafiaMiss(true)
+        repeat(vm.s.nightSteps.size) { vm.nightNext() }
+        vm.startDay()
+        val expectedDay2 = (day1First + 1) % vm.s.players.size
+        assertEquals(expectedDay2, vm.s.lastDayFirstSpeakerId)
+        assertEquals(expectedDay2, vm.s.speakerId)
+    }
+
+    @Test
+    fun `некласика з №1 + зсув іде 1, 2, 5 при вибулих 2, 3, 4`() {
+        val vm = GameViewModel()
+        vm.updateSetup {
+            it.copy(
+                nonClassic = true,
+                totalPlayers = 14,
+                mafiaCount = 3,
+                hasDoctor = false,
+                hasAvenger = false,
+                dayStartOrder = com.serg.mafia.model.DayStartOrder.CLASSIC_SHIFT,
+            )
+        }
+        vm.startDeal()
+        vm.finishDeal()
+        vm.finishFirstNight()
+        assertEquals(0, vm.s.lastDayFirstSpeakerId)
+        assertEquals(0, vm.s.speakerId)
+
+        // Перехід на День 2 без смертей → має почати №2 (id = 1)
+        vm.finishDaySpeeches()
+        vm.setMafiaMiss(true)
+        repeat(vm.s.nightSteps.size) { vm.nightNext() }
+        vm.startDay()
+        assertEquals(1, vm.s.lastDayFirstSpeakerId)
+        assertEquals(1, vm.s.speakerId)
+
+        // Вибиваємо №2, №3, №4 (id = 1, 2, 3) і переходимо на День 3 → має почати №5 (id = 4)
+        repeat(4) { vm.addFoul(1) }
+        repeat(4) { vm.addFoul(2) }
+        repeat(4) { vm.addFoul(3) }
+        vm.finishDaySpeeches()
+        vm.setMafiaMiss(true)
+        repeat(vm.s.nightSteps.size) { vm.nightNext() }
+        vm.startDay()
+        assertEquals(4, vm.s.lastDayFirstSpeakerId)
+        assertEquals(4, vm.s.speakerId)
+    }
+
+    @Test
+    fun `лічильник ночей без вибувань скидається при голосуванні та фолах`() {
+        val vm = game()
+        vm.finishDeal(); vm.finishFirstNight(); vm.finishDaySpeeches()
+
+        // Ніч 2: промах → 1
+        vm.setMafiaMiss(true); repeat(vm.s.nightSteps.size) { vm.nightNext() }
+        assertEquals(1, vm.s.idleNightCount)
+        vm.startDay()
+
+        // Голосування на 2-му дні вибиває мирного → скидає до 0!
+        val civ = vm.s.alivePlayers.first { it.role == Role.CIVILIAN }
+        val voter = vm.s.alivePlayers.first { it.id != civ.id }
+        vm.nominate(voter.id, civ.id)
+        vm.finishDaySpeeches()
+        vm.setVote(civ.id, vm.s.alivePlayers.size)
+        vm.submitVote()
+        assertEquals(0, vm.s.idleNightCount)
+        vm.finishLastSpeech()
+
+        // Ніч 3: промах → знову 1 (не 2)
+        vm.setMafiaMiss(true); repeat(vm.s.nightSteps.size) { vm.nightNext() }
+        assertEquals(1, vm.s.idleNightCount)
+        vm.startDay()
+
+        // Вилучення 4-м фолом → скидає до 0!
+        val victim = vm.s.alivePlayers.first { it.role == Role.CIVILIAN }
+        repeat(4) { vm.addFoul(victim.id) }
+        assertEquals(0, vm.s.idleNightCount)
+    }
+
+    @Test
+    fun `у некласиці можна вимкнути перевірку дона на шерифа`() {
+        val vm = GameViewModel()
+        vm.updateSetup {
+            it.copy(
+                nonClassic = true,
+                totalPlayers = 8,
+                mafiaCount = 1,
+                hasSheriff = true,
+                hasDonCheck = false,
+            )
+        }
+        vm.startDeal()
+        vm.finishDeal()
+        assertFalse(vm.s.firstNightSteps.contains(com.serg.mafia.model.FirstNightStep.DON_MARK))
+        assertFalse(vm.s.nightSteps.contains(NightStepRole.DON_CHECK))
+        assertTrue(vm.s.nightSteps.contains(NightStepRole.SHERIFF_CHECK))
+
+        // У класичному режимі перевірка дона завжди активна
+        val classic = game()
+        classic.finishDeal()
+        assertTrue(classic.s.nightSteps.contains(NightStepRole.DON_CHECK))
+    }
+
+    @Test
+    fun `перейменування гравця з пробілами оновлює історію партій і обʼєднує рейтинг`() {
+        var savedRoster: List<String> = emptyList()
+        var savedHistory: List<com.serg.mafia.model.GameRecord> = emptyList()
+        val store = object : com.serg.mafia.data.MafiaStore {
+            override fun loadRoster() = savedRoster
+            override fun saveRoster(names: List<String>) { savedRoster = names }
+            override fun loadHistory() = savedHistory
+            override fun saveHistory(records: List<com.serg.mafia.model.GameRecord>) { savedHistory = records }
+        }
+        val vm = GameViewModel(store = store)
+        vm.selectPlayerForSeat(0, "  Олег   Іванов  ")
+        assertEquals(listOf("Олег Іванов"), vm.roster)
+        assertEquals("Олег Іванов", vm.s.setup.names[0])
+
+        val record = com.serg.mafia.model.GameRecord(
+            id = "g1",
+            timestampMs = 1L,
+            winner = Faction.RED,
+            isDraw = false,
+            ppkReason = false,
+            bestMovePlayerName = "Олег Іванов",
+            bestMovePlayerRole = Role.CIVILIAN,
+            bestMoveBlackHits = 2,
+            players = listOf(
+                com.serg.mafia.model.GamePlayerRecord(
+                    seat = 1,
+                    name = "Олег Іванов",
+                    role = Role.CIVILIAN,
+                    aliveAtEnd = false,
+                    fouls = 0,
+                ),
+            ),
+            log = listOf(com.serg.mafia.model.LogEntry("log_best_move", listOf("Олег Іванов", "2, 3"))),
+        )
+        vm.updateGameRecord(record)
+
+        vm.renameRosterPlayer("Олег Іванов", "  Олег  Петренко ")
+        assertEquals(listOf("Олег Петренко"), vm.roster)
+        assertEquals(listOf("Олег Петренко"), savedRoster)
+        assertEquals("Олег Петренко", vm.s.setup.names[0])
+        assertEquals("Олег Петренко", vm.history.single().players.single().name)
+        assertEquals("Олег Петренко", vm.history.single().bestMovePlayerName)
+        assertEquals("Олег Петренко", vm.history.single().log.single().args[0])
+        assertEquals("Олег Петренко", savedHistory.single().players.single().name)
+
+        // Рейтинг зберігає одну стрічку й не губить бонус найкращого ходу (+0.5)
+        val standing = vm.standings.single()
+        assertEquals("Олег Петренко", standing.name)
+        assertEquals(0.5, standing.bestMovePoints, 0.001)
+    }
+
+    @Test
+    fun `найкращий хід за 2 чорних не губиться після 3-ї ночі та відкату`() {
+        val vm = game()
+        vm.finishDeal()
+        vm.finishFirstNight()
+        vm.finishDaySpeeches()
+
+        // Ніч 2: мафія вбиває червоного
+        val victim = vm.s.players.first { it.role == Role.CIVILIAN }
+        val blacks = vm.s.players.filter { it.role.isBlack }.take(2)
+        val otherRed = vm.s.players.first { it.role == Role.CIVILIAN && it.id != victim.id }
+        vm.chooseNightTarget(NightStepRole.MAFIA_SHOOT, victim.id)
+        repeat(vm.s.nightSteps.size) { vm.nightNext() }
+        assertEquals(Phase.BEST_MOVE, vm.s.phase)
+
+        // Гравець називає 2 чорних і 1 червоного
+        vm.toggleBestMovePick(blacks[0].id)
+        vm.toggleBestMovePick(blacks[1].id)
+        vm.toggleBestMovePick(otherRed.id)
+        vm.finishBestMove()
+        assertEquals(2, vm.s.bestMoveBlackHits)
+        assertEquals(0.5, vm.s.bestMoveBonus, 1e-6)
+
+        // Проходимо Ранок 2 → Останнє слово → День 2 → Ніч 3
+        vm.startDay()
+        vm.finishLastSpeech()
+        vm.finishDaySpeeches()
+        assertEquals(3, vm.s.nightNumber)
+        assertEquals(victim.id, vm.s.bestMovePlayerId)
+        assertEquals(3, vm.s.bestMovePicks.size)
+
+        // Перевіряємо, що відкат з Ранку 3 назад у Ніч 3 теж НЕ стирає Найкращий хід
+        vm.setMafiaMiss(true)
+        repeat(vm.s.nightSteps.size) { vm.nightNext() }
+        assertEquals(Phase.MORNING, vm.s.phase)
+        vm.morningBack()
+        assertEquals(victim.id, vm.s.bestMovePlayerId)
+        assertEquals(3, vm.s.bestMovePicks.size)
+
+        // Завершуємо партію перемогою чорних (ППК червоних)
+        vm.awardOppositeTeamVictory(Faction.RED)
+        val rec = vm.history.single()
+        val victimRec = rec.players.first { it.seat == victim.id + 1 }
+        assertEquals(victim.name, rec.bestMovePlayerName)
+        assertEquals(2, rec.bestMoveBlackHits)
+        assertEquals(0.5, rec.bestMoveBonus(victimRec), 1e-6)
+        assertEquals(0.8, rec.gameTotalWithoutComp(victimRec), 1e-6) // 0.3 поразка + 0.5 НХ
+
+        val st = vm.standings.first { it.name == victim.name }
+        assertEquals(0.5, st.bestMovePoints, 1e-6)
+        assertEquals(0.8, st.totalPoints, 1e-6)
     }
 }

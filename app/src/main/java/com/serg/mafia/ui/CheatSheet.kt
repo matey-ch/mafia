@@ -42,64 +42,53 @@ import com.serg.mafia.audio.PhaseMode
 import com.serg.mafia.audio.Track
 import com.serg.mafia.model.GameViewModel
 
-/** Шпаргалка ведущего: кто есть кто и что уже произошло. */
+/** Шпаргалка ведущего: хто є хто і що вже сталося. */
 @Composable
 fun CheatSheetDialog(vm: GameViewModel, onDismiss: () -> Unit) {
     val s = vm.s
     var showLog by remember { mutableStateOf(false) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Surface1,
-        title = {
-            Text(
-                if (showLog) t("journal_title") else t("cheatsheet"),
-                color = Gold,
-            )
+    WideDialog(
+        title = if (showLog) t("journal_title") else t("cheatsheet"),
+        subtitle = if (showLog) null else "${t("alive_count", s.alivePlayers.size)} / ${s.players.size} · ${t("cheatsheet_hint")}",
+        onDismiss = onDismiss,
+        footer = {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GhostButton(
+                    if (showLog) t("roles") else t("journal"),
+                    Modifier.weight(1f),
+                ) { showLog = !showLog }
+                BigButton(t("close"), Modifier.weight(1f), color = Surface2, onClick = onDismiss)
+            }
         },
-        text = {
-            Column {
-                if (showLog) {
-                    LazyColumn(Modifier.heightIn(max = 460.dp)) {
-                        items(s.log.reversed()) { entry ->
-                            val line = t(entry.key, *entry.args.toTypedArray())
-                            Text(
-                                line,
-                                color = if (line.startsWith("—")) Gold else Color(0xFFEDE7F2),
-                                fontSize = 13.sp,
-                                modifier = Modifier.padding(vertical = 3.dp),
-                            )
-                        }
-                    }
-                } else {
+    ) {
+        if (showLog) {
+            LazyColumn(Modifier.heightIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                items(s.log) { entry ->
+                    val line = formatLogLine(entry)
+                    val isSection = line.startsWith("—")
                     Text(
-                        t("cheatsheet_hint"),
-                        color = Muted,
-                        fontSize = 12.sp,
+                        line,
+                        color = if (isSection) Gold else Color(0xFFEDE7F2),
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(top = if (isSection) 8.dp else 2.dp, bottom = 2.dp),
                     )
-                    Spacer(Modifier.height(8.dp))
-                    LazyColumn(Modifier.heightIn(max = 440.dp)) {
-                        items(s.players, key = { it.id }) { p ->
-                            PlayerRow(
-                                player = p,
-                                badge = t(p.role.titleKey),
-                                badgeColor = factionColor(p.role.faction),
-                                dimmed = !p.alive,
-                            )
-                        }
-                    }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(t("close"), color = Gold) }
-        },
-        dismissButton = {
-            TextButton(onClick = { showLog = !showLog }) {
-                Text(if (showLog) t("roles") else t("journal"), color = Moon)
+        } else {
+            LazyColumn(Modifier.heightIn(max = 540.dp)) {
+                items(s.players, key = { it.id }) { p ->
+                    PlayerRow(
+                        player = p,
+                        badge = t(p.role.titleKey),
+                        badgeColor = factionColor(p.role.faction),
+                        dimmed = !p.alive,
+                        compact = true,
+                    )
+                }
             }
-        },
-    )
+        }
+    }
 }
 
 /** Библиотека ведущего и назначение музыки на фазы. */

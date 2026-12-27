@@ -1,125 +1,184 @@
 package com.serg.mafia.model
 
-/** Кого приложение считает победившим и как комиссар видит игрока. */
-enum class Faction { RED, BLACK, MANIAC }
+/** Команди гри: червона та чорна. */
+enum class Faction { RED, BLACK }
 
 enum class Role(
-    /** Ключ перевода названия роли — текст живёт в словаре, а не в модели. */
     val titleKey: String,
     val faction: Faction,
-    /** Как выглядит при проверке комиссара. Маньяк для комиссара — чёрный. */
     val checksAs: Faction = faction,
 ) {
     CIVILIAN("role_civilian", Faction.RED),
-    DOCTOR("role_doctor", Faction.RED),
     SHERIFF("role_sheriff", Faction.RED),
-    BUTTERFLY("role_butterfly", Faction.RED),
+    DOCTOR("role_doctor", Faction.RED),
+    AVENGER("role_avenger", Faction.RED),
+    BUTTERFLY_RED("role_butterfly_red", Faction.RED),
     MAFIA("role_mafia", Faction.BLACK),
     DON("role_don", Faction.BLACK),
-    MANIAC("role_maniac", Faction.MANIAC, checksAs = Faction.BLACK);
+    BUTTERFLY_BLACK("role_butterfly_black", Faction.BLACK),
+    BUTTERFLY_MAFIA("role_butterfly_mafia", Faction.BLACK);
 
     val isBlack: Boolean get() = faction == Faction.BLACK
+    val isButterfly: Boolean
+        get() = this == BUTTERFLY_RED || this == BUTTERFLY_BLACK || this == BUTTERFLY_MAFIA
 
-    /** Ключ короткой подсказки на карточке игрока при раздаче. */
     val hintKey: String
         get() = when (this) {
             CIVILIAN -> "hint_civilian"
-            DOCTOR -> "hint_doctor"
             SHERIFF -> "hint_sheriff"
-            BUTTERFLY -> "hint_butterfly"
+            DOCTOR -> "hint_doctor"
+            AVENGER -> "hint_avenger"
+            BUTTERFLY_RED -> "hint_butterfly_red"
             MAFIA -> "hint_mafia"
             DON -> "hint_don"
-            MANIAC -> "hint_maniac"
+            BUTTERFLY_BLACK -> "hint_butterfly_black"
+            BUTTERFLY_MAFIA -> "hint_butterfly_mafia"
         }
 }
 
-/** Состав партии: сколько кого раздать. */
-data class Setup(
-    val playerCount: Int = 10,
-    val names: List<String> = defaultNames(10),
-    val withDon: Boolean = true,
-    val withDoctor: Boolean = true,
-    val withSheriff: Boolean = true,
-    val withButterfly: Boolean = false,
-    val withManiac: Boolean = false,
-    /** Ведущий может сам добавить или убрать чёрных — партия станет сложнее или проще. */
-    val mafiaOverride: Int? = null,
-    /** Первая ночь заранее назначена промахом: мафия стреляет в воздух, красным легче. */
-    val firstNightMiss: Boolean = false,
-    val lang: String = defaultLang(),
-    val introSpeechSeconds: Int = 30,
-    val daySpeechSeconds: Int = 60,
+/** Офіційні константи турнірних правил ФІІМ (редакція від 1 лютого 2026 р.). */
+object FiimRules {
+    const val PLAYER_COUNT = 10
+    const val DAY_SPEECH_SECONDS = 60
+    const val LAST_SPEECH_SECONDS = 60
+    const val REVOTE_SPEECH_SECONDS = 30
+    const val REDUCED_FOUL_SPEECH_SECONDS = 30
+    const val MAFIA_TALK_SECONDS = 60
+    const val OTHER_ROLES_SECONDS = 10
+    const val FREE_SEATING_SECONDS = 30
+    const val BEST_MOVE_SECONDS = 20
+    const val FOULS_SKIP_SPEECH = 3
+    const val FOULS_REMOVE = 4
+    const val DRAW_IDLE_NIGHTS = 3
+    const val BEST_MOVE_MAX_PICKS = 3
+}
+
+/** Режим вибору першого мовця дня (в класичному режимі завжди CLASSIC_SHIFT). */
+enum class DayStartOrder(val titleKey: String) {
+    CLASSIC_SHIFT("day_start_classic"),
+    RANDOM_FIRST_THEN_SHIFT("day_start_random_first"),
+    RANDOM_EVERY_DAY("day_start_random_every"),
+}
+
+/** Налаштування тривалості таймерів (узагальнені для мафії та інших активних ролей). */
+data class TimerConfig(
+    val day1SpeechSeconds: Int = FiimRules.DAY_SPEECH_SECONDS,
+    val daySpeechSeconds: Int = FiimRules.DAY_SPEECH_SECONDS,
+    val revoteSpeechSeconds: Int = FiimRules.REVOTE_SPEECH_SECONDS,
+    val lastSpeechSeconds: Int = FiimRules.LAST_SPEECH_SECONDS,
+    val reducedFoulSeconds: Int = FiimRules.REDUCED_FOUL_SPEECH_SECONDS,
+    val freeSeatingSeconds: Int = FiimRules.FREE_SEATING_SECONDS,
+    val mafiaTalkSeconds: Int = FiimRules.MAFIA_TALK_SECONDS,
+    val otherRolesSeconds: Int = FiimRules.OTHER_ROLES_SECONDS,
+    val bestMoveSeconds: Int = FiimRules.BEST_MOVE_SECONDS,
+    val daySoundEnabled: Boolean = true,
+    val nightSoundEnabled: Boolean = true,
 ) : java.io.Serializable {
-    /** Классическая треть стола — то, что приложение предлагает по умолчанию. */
-    val autoMafia: Int get() = Math.round(playerCount / 3f).toInt().coerceAtLeast(1)
+    fun forFirstNight(step: FirstNightStep): Int = when (step) {
+        FirstNightStep.MAFIA_INTRO -> mafiaTalkSeconds
+        FirstNightStep.FREE_SEATING -> freeSeatingSeconds
+        else -> otherRolesSeconds
+    }
 
-    val maxMafia: Int get() = ((playerCount - 1) / 2).coerceAtLeast(1)
+    fun forNight(step: NightStepRole): Int = when (step) {
+        NightStepRole.MAFIA_SHOOT -> mafiaTalkSeconds
+        NightStepRole.FREE_SEATING -> freeSeatingSeconds
+        else -> otherRolesSeconds
+    }
+}
 
-    /** Чёрных всего (дон входит в это число): ручное значение ведущего или авто. */
-    val mafiaTotal: Int get() = (mafiaOverride ?: autoMafia).coerceIn(1, maxMafia)
+/** Склад столу: у класичному режимі строго ФІІМ (10 гравців), у некласичному — гнучкий. */
+data class Setup(
+    val names: List<String> = defaultNames(FiimRules.PLAYER_COUNT),
+    val lang: String = defaultLang(),
+    val timers: TimerConfig = TimerConfig(),
+    val nonClassic: Boolean = false,
+    val dayStartOrder: DayStartOrder = DayStartOrder.CLASSIC_SHIFT,
+    val totalPlayers: Int = FiimRules.PLAYER_COUNT,
+    val mafiaCount: Int = 2,
+    val hasSheriff: Boolean = true,
+    val hasDonCheck: Boolean = true,
+    val hasDoctor: Boolean = false,
+    val hasAvenger: Boolean = false,
+    val hasButterflyRed: Boolean = false,
+    val hasButterflyBlack: Boolean = false,
+    val hasButterflyMafia: Boolean = false,
+) : java.io.Serializable {
+    val activeMafiaCount: Int
+        get() = if (nonClassic) mafiaCount.coerceIn(0, (totalPlayers / 2).coerceAtLeast(0)) else 2
 
-    val mafiaIsManual: Boolean get() = mafiaOverride != null && mafiaOverride != autoMafia
-
-    /** Насколько тяжело городу: сколько мирных приходится на одного убийцу. */
-    val redsPerKiller: Float
-        get() {
-            val killers = mafiaTotal + if (withManiac) 1 else 0
-            val reds = playerCount - killers
-            return if (killers == 0) 0f else reds / killers.toFloat()
+    val fixedNonCivCount: Int
+        get() = if (!nonClassic) {
+            4
+        } else {
+            1 + // Дон завжди 1
+                activeMafiaCount +
+                (if (hasSheriff) 1 else 0) +
+                (if (hasDoctor) 1 else 0) +
+                (if (hasAvenger) 1 else 0) +
+                (if (hasButterflyRed) 1 else 0) +
+                (if (hasButterflyBlack) 1 else 0) +
+                (if (hasButterflyMafia) 1 else 0)
         }
 
-    /** Ключ подсказки ведущему на экране настройки: насколько тяжело городу. */
-    val difficultyKey: String
-        get() = when {
-            redsPerKiller >= 2.6f -> "diff_easy"
-            redsPerKiller >= 2.1f -> "diff_easier"
-            redsPerKiller >= 1.8f -> "diff_normal"
-            redsPerKiller >= 1.5f -> "diff_hard"
-            else -> "diff_very_hard"
+    val playerCount: Int
+        get() = if (nonClassic) totalPlayers.coerceAtLeast(fixedNonCivCount.coerceAtLeast(2)) else FiimRules.PLAYER_COUNT
+
+    val maxMafia: Int
+        get() = (playerCount / 2).coerceAtLeast(0)
+
+    val civilianCount: Int
+        get() = (playerCount - fixedNonCivCount).coerceAtLeast(0)
+
+    val seatNames: List<String>
+        get() {
+            val n = playerCount
+            return List(n) { i ->
+                names.getOrNull(i)?.takeIf { it.isNotBlank() } ?: "Гравець ${i + 1}"
+            }
         }
 
     val roleCounts: Map<Role, Int>
-        get() {
-            val m = LinkedHashMap<Role, Int>()
-            val don = if (withDon && mafiaTotal >= 1) 1 else 0
-            if (don > 0) m[Role.DON] = 1
-            val plainMafia = mafiaTotal - don
-            if (plainMafia > 0) m[Role.MAFIA] = plainMafia
-            if (withSheriff) m[Role.SHERIFF] = 1
-            if (withDoctor) m[Role.DOCTOR] = 1
-            if (withButterfly) m[Role.BUTTERFLY] = 1
-            if (withManiac) m[Role.MANIAC] = 1
-            val special = m.values.sum()
-            val civilians = playerCount - special
-            if (civilians > 0) m[Role.CIVILIAN] = civilians
-            return m
+        get() = if (!nonClassic) {
+            linkedMapOf(
+                Role.DON to 1,
+                Role.MAFIA to 2,
+                Role.SHERIFF to 1,
+                Role.CIVILIAN to 6,
+            )
+        } else {
+            linkedMapOf<Role, Int>().apply {
+                put(Role.DON, 1)
+                if (activeMafiaCount > 0) put(Role.MAFIA, activeMafiaCount)
+                if (hasSheriff) put(Role.SHERIFF, 1)
+                if (hasDoctor) put(Role.DOCTOR, 1)
+                if (hasAvenger) put(Role.AVENGER, 1)
+                if (hasButterflyRed) put(Role.BUTTERFLY_RED, 1)
+                if (hasButterflyBlack) put(Role.BUTTERFLY_BLACK, 1)
+                if (hasButterflyMafia) put(Role.BUTTERFLY_MAFIA, 1)
+                put(Role.CIVILIAN, civilianCount)
+            }
         }
 
-    val assignedTotal: Int get() = roleCounts.values.sum()
-
-    /** Не сходится состав — партию не начинаем (спец-ролей больше, чем людей за столом). */
-    val isValid: Boolean get() = assignedTotal == playerCount && playerCount in 4..20
-
-    /** Ключ ошибки состава и его параметры (нужны для подстановки в перевод). */
-    val validationKey: Pair<String, List<Any>>?
-        get() = when {
-            playerCount < 4 -> "err_min_players" to listOf(4)
-            playerCount > 20 -> "err_max_players" to listOf(20)
-            assignedTotal > playerCount ->
-                "err_too_many_roles" to listOf(assignedTotal, playerCount)
-            else -> null
+    /** Привести кількість гравців і мафій у коректні межі після зміни будь-якої опції. */
+    fun normalized(): Setup {
+        if (!nonClassic) return this
+        val baseFixed = 1 +
+            (if (hasSheriff) 1 else 0) +
+            (if (hasDoctor) 1 else 0) +
+            (if (hasAvenger) 1 else 0) +
+            (if (hasButterflyRed) 1 else 0) +
+            (if (hasButterflyBlack) 1 else 0) +
+            (if (hasButterflyMafia) 1 else 0)
+        val newTotal = totalPlayers.coerceAtLeast(baseFixed.coerceAtLeast(3))
+        val clampedMafia = mafiaCount.coerceIn(0, (newTotal / 2).coerceAtLeast(0))
+            .coerceAtMost((newTotal - baseFixed).coerceAtLeast(0))
+        val finalTotal = newTotal.coerceAtLeast(baseFixed + clampedMafia)
+        val resizedNames = List(finalTotal) { i ->
+            names.getOrNull(i)?.takeIf { it.isNotBlank() } ?: "Гравець ${i + 1}"
         }
-
-    /**
-     * Мафия сильно впереди по стартовому балансу — предложим ведущему
-     * первую ночь «в воздух», чтобы усилить красных.
-     */
-    val suggestsFirstNightMiss: Boolean
-        get() {
-            val extraKillers = mafiaTotal + if (withManiac) 1 else 0
-            val reds = playerCount - mafiaTotal - if (withManiac) 1 else 0
-            return reds < extraKillers * 2
-        }
+        return copy(totalPlayers = finalTotal, mafiaCount = clampedMafia, names = resizedNames)
+    }
 
     fun deal(): List<Role> {
         val pool = ArrayList<Role>(playerCount)
@@ -129,17 +188,7 @@ data class Setup(
     }
 }
 
-/** Имена по умолчанию задаёт UI на языке интерфейса; здесь — запасной вариант. */
-fun defaultNames(n: Int, pattern: String = "Player %d"): List<String> =
+fun defaultNames(n: Int = FiimRules.PLAYER_COUNT, pattern: String = "Гравець %d"): List<String> =
     (1..n).map { String.format(pattern, it) }
 
-/** Обнаружение языка системы для установки умолчания интерфейса. */
-private fun defaultLang(): String {
-    val tag = java.util.Locale.getDefault().language
-    return when (tag) {
-        "uk" -> "uk"
-        "ru" -> "ru"
-        "en" -> "en"
-        else -> "en"
-    }
-}
+private fun defaultLang(): String = "uk"

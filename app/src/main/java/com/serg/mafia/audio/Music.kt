@@ -16,6 +16,7 @@ import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -78,6 +79,7 @@ class MusicController(context: Context) {
         private set
     var currentTitle by mutableStateOf("")
         private set
+    private var settingsVersion by mutableIntStateOf(0)
 
     /** Библиотека ведущего — общий список, из которого музыка назначается фазам. */
     val library = mutableStateListOf<LibraryTrack>()
@@ -171,15 +173,26 @@ class MusicController(context: Context) {
     fun removeFromLibrary(track: LibraryTrack) {
         library.remove(track)
         Track.entries.forEach { phase ->
-            saveSelection(phase, selection(phase).filter { it != track.uri })
+            val next = selection(phase).filter { it != track.uri }
+            saveSelection(phase, next)
+            if (next.isEmpty() && mode(phase) == PhaseMode.LIBRARY) {
+                prefs.edit().putString("mode_${phase.prefKey}", PhaseMode.SILENCE.name).apply()
+            }
         }
+        settingsVersion += 1
         saveLibrary()
         currentTrack?.let { play(it, restart = true) }
     }
 
     fun clearLibrary() {
         library.clear()
-        Track.entries.forEach { saveSelection(it, emptyList()) }
+        Track.entries.forEach { phase ->
+            saveSelection(phase, emptyList())
+            if (mode(phase) == PhaseMode.LIBRARY) {
+                prefs.edit().putString("mode_${phase.prefKey}", PhaseMode.SILENCE.name).apply()
+            }
+        }
+        settingsVersion += 1
         saveLibrary()
         stop()
     }
@@ -189,20 +202,27 @@ class MusicController(context: Context) {
     private fun defaultMode(track: Track) =
         if (track == Track.NIGHT) PhaseMode.BUILTIN else PhaseMode.SILENCE
 
-    fun mode(track: Track): PhaseMode = runCatching {
-        PhaseMode.valueOf(prefs.getString("mode_${track.prefKey}", null) ?: defaultMode(track).name)
-    }.onFailure { CrashReporter.recordException(it) }.getOrDefault(defaultMode(track))
+    fun mode(track: Track): PhaseMode {
+        settingsVersion // читаємо лічильник, щоб Compose перемальовував вибір миттєво
+        return runCatching {
+            PhaseMode.valueOf(prefs.getString("mode_${track.prefKey}", null) ?: defaultMode(track).name)
+        }.onFailure { CrashReporter.recordException(it) }.getOrDefault(defaultMode(track))
+    }
 
     fun setMode(track: Track, mode: PhaseMode) {
         prefs.edit().putString("mode_${track.prefKey}", mode.name).apply()
+        settingsVersion += 1
         if (currentTrack == track) play(track, restart = true)
     }
 
-    fun selection(track: Track): List<String> =
-        prefs.getString("sel_${track.prefKey}", "")!!.split("\n").filter { it.isNotBlank() }
+    fun selection(track: Track): List<String> {
+        settingsVersion // читаємо лічильник для реактивного оновлення списку обраних треків
+        return prefs.getString("sel_${track.prefKey}", "")!!.split("\n").filter { it.isNotBlank() }
+    }
 
     private fun saveSelection(track: Track, uris: List<String>) {
         prefs.edit().putString("sel_${track.prefKey}", uris.joinToString("\n")).apply()
+        settingsVersion += 1
     }
 
     /** Отметить или снять трек библиотеки для фазы. Первый выбор включает режим «свои». */
@@ -333,48 +353,34 @@ class MusicController(context: Context) {
     private val pcmCache = HashMap<Int, ShortArray>()
 
     /**
-     * Відлік таймера (гучний):
-     * - 10..1 с: спадна гамма мі-мажор (G#5 → E4), теплі чіткі біпи
-     * - 0 с: один яскравий настільний дзвінок E6 (1318.51 Гц)
-     * - половина часу (≥30 с): маленький низький біп B3 (246.94 Гц)
+     * Сигнали таймера (Варіант 3):
+     * - 10 с (лише якщо таймер ≥ 20 с): легкий дзвіночок E6 (1318.51 Гц)
+     * - 0 с: яскравий латунний гонг E4 (329.63 Гц)
      */
-    fun countdownTick(secondsLeft: Int) {
-        if (secondsLeft !in 1..10) return
+    fun countdownWarning() {
         audioPool.execute {
             runCatching {
                 val pcm = synchronized(pcmCache) {
-                    pcmCache.getOrPut(secondsLeft) { buildCountdownPcm(secondsLeft) }
+                    pcmCache.getOrPut(WARNING_CACHE_KEY) { buildWarningBellPcm() }
                 }
                 playPcm(pcm)
             }.onFailure { CrashReporter.recordException(it) }
         }
     }
 
-    /** Маленький низький біп на половині часу для таймерів 30 с і довших. */
-    fun countdownHalfway() {
-        audioPool.execute {
-            runCatching {
-                val pcm = synchronized(pcmCache) {
-                    pcmCache.getOrPut(HALFWAY_CACHE_KEY) { buildCountdownPcm(HALFWAY_CACHE_KEY) }
-                }
-                playPcm(pcm)
-            }.onFailure { CrashReporter.recordException(it) }
-        }
-    }
-
-    /** Один гучний яскравий настільний дзвінок на 0 секунд (E6), накладається поверх музики. */
+    /** Гучний яскравий латунний гонг на 0 секунд (E4, 329.63 Гц), накладається поверх музики. */
     fun countdownZero() {
         audioPool.execute {
             runCatching {
                 val pcm = synchronized(pcmCache) {
-                    pcmCache.getOrPut(0) { buildCountdownPcm(0) }
+                    pcmCache.getOrPut(GONG_CACHE_KEY) { buildBrassGongPcm() }
                 }
                 playPcm(pcm)
             }.onFailure { CrashReporter.recordException(it) }
         }
     }
 
-    /** Сильна вібрація рівня будильника: короткий різкий імпульс на 10/5 с і подвійний на 0 с. */
+    /** Сильна вібрація рівня будильника: короткий різкий імпульс на 10 с і подвійний на 0 с. */
     fun vibrate(strong: Boolean) {
         audioPool.execute {
             runCatching {
@@ -454,32 +460,74 @@ class MusicController(context: Context) {
         }
     }
 
-    private fun buildCountdownPcm(sec: Int): ShortArray = when (sec) {
-        HALFWAY_CACHE_KEY -> {
-            val buf = DoubleArray((SAMPLE_RATE * 0.30).toInt())
-            addPianoScaleTone(buf, freqHz = 246.94, durSec = 0.28) // B3 — помітний низький біп
-            toLoudPcm(buf, targetPeak = 0.94, drive = 1.40)
+    /** Легкий дзвіночок попередження на 10 с (E6 = 1318.51 Гц) з gong_preview.html. */
+    private fun buildWarningBellPcm(): ShortArray {
+        val buf = DoubleArray((SAMPLE_RATE * 1.00).toInt())
+        addMalletStrike(buf, freqHz = 3200.0, q = 2.5, durSec = 0.018, gain = 0.28)
+        val baseFreq = 1318.51
+        val ratios = doubleArrayOf(1.0, 2.0, 2.756)
+        val amps = doubleArrayOf(1.0, 0.42, 0.24)
+        val durs = doubleArrayOf(0.95, 0.65, 0.45)
+        val decayConst = ln(10000.0)
+        val attackSec = 0.003
+
+        for (p in ratios.indices) {
+            val f = baseFreq * ratios[p]
+            val amp = amps[p]
+            val d = durs[p]
+            val count = (d * SAMPLE_RATE).toInt().coerceAtMost(buf.size)
+            for (i in 0 until count) {
+                val t = i.toDouble() / SAMPLE_RATE
+                val attack = if (t < attackSec) t / attackSec else 1.0
+                buf[i] += sin(2.0 * PI * f * t) * attack * exp(-decayConst * t / d) * amp
+            }
         }
-        0 -> {
-            val buf = DoubleArray((SAMPLE_RATE * 1.78).toInt())
-            addDeskBell(buf, startSec = 0.0, baseFreq = 1318.51, gain = 1.0) // E6 — один яскравий дзвінок
-            toLoudPcm(buf, targetPeak = 0.99, drive = 1.5)
-        }
-        in 1..10 -> {
-            val freq = SCALE_10_TO_1[10 - sec]
-            val buf = DoubleArray((SAMPLE_RATE * 0.42).toInt())
-            addPianoScaleTone(buf, freqHz = freq, durSec = 0.40)
-            toLoudPcm(buf, targetPeak = if (sec <= 3) 0.90 else 0.78, drive = 1.15)
-        }
-        else -> ShortArray(0)
+        return toLoudPcm(buf, targetPeak = 0.92, drive = 1.30)
     }
 
-    private fun addStrikeClick(buf: DoubleArray, startSec: Double, freqHz: Double, gain: Double) {
-        val startIdx = (startSec * SAMPLE_RATE).toInt()
-        val len = (SAMPLE_RATE * 0.018).toInt()
+    /** Яскравий латунний гонг №3 на 0 с (E4 = 329.63 Гц) з gong_preview.html. */
+    private fun buildBrassGongPcm(): ShortArray {
+        val buf = DoubleArray((SAMPLE_RATE * 1.92).toInt())
+        addMalletStrike(buf, freqHz = 1450.0, q = 2.0, durSec = 0.024, gain = 0.38)
+        val baseFreq = 329.63
+        val ratios = doubleArrayOf(1.0, 1.498, 2.005, 2.75, 3.89, 5.12)
+        val amps = doubleArrayOf(1.0, 0.56, 0.44, 0.30, 0.18, 0.10)
+        val durs = doubleArrayOf(1.85, 1.40, 1.10, 0.78, 0.52, 0.34)
+        val decayConst = ln(10000.0)
+        val attackSec = 0.010
+        val detuneBeat = 2.3
+
+        for (p in ratios.indices) {
+            val f = baseFreq * ratios[p]
+            val amp = amps[p]
+            val d = durs[p]
+            val count = (d * SAMPLE_RATE).toInt().coerceAtMost(buf.size)
+            val isFundamental = p == 0
+            val hasBeat = p < 2
+            val fBeat = f + detuneBeat * (p + 1)
+            val dBeat = d * 0.92
+            val beatAttack = attackSec * 1.4
+            for (i in 0 until count) {
+                val t = i.toDouble() / SAMPLE_RATE
+                val attack = if (t < attackSec) t / attackSec else 1.0
+                val env = attack * exp(-decayConst * t / d)
+                val wave = if (isFundamental) (2.0 / PI) * asin(sin(2.0 * PI * f * t)) else sin(2.0 * PI * f * t)
+                var sample = wave * env * amp
+                if (hasBeat && t < dBeat) {
+                    val attackB = if (t < beatAttack) t / beatAttack else 1.0
+                    val envB = attackB * exp(-decayConst * t / dBeat)
+                    sample += sin(2.0 * PI * fBeat * t) * envB * amp * 0.42
+                }
+                buf[i] += sample
+            }
+        }
+        return toLoudPcm(buf, targetPeak = 0.99, drive = 1.65)
+    }
+
+    private fun addMalletStrike(buf: DoubleArray, freqHz: Double, q: Double, durSec: Double, gain: Double) {
+        val len = (SAMPLE_RATE * durSec).toInt().coerceAtMost(buf.size)
         val rng = Random(freqHz.toInt() * 31 + 7)
         val w0 = 2.0 * PI * freqHz / SAMPLE_RATE
-        val q = 2.5
         val alpha = sin(w0) / (2.0 * q)
         val a0 = 1.0 + alpha
         val b0 = alpha / a0
@@ -490,126 +538,15 @@ class MusicController(context: Context) {
         var x2 = 0.0
         var y1 = 0.0
         var y2 = 0.0
-        val tau = SAMPLE_RATE * 0.004
+        val tau = SAMPLE_RATE * (durSec * 0.25)
         for (i in 0 until len) {
-            val idx = startIdx + i
-            if (idx >= buf.size) break
             val x0 = (rng.nextDouble() * 2.0 - 1.0) * exp(-i / tau)
             val y0 = b0 * x0 + b2 * x2 - a1 * y1 - a2 * y2
             x2 = x1
             x1 = x0
             y2 = y1
             y1 = y0
-            buf[idx] += y0 * gain
-        }
-    }
-
-    private fun addSmallBell(buf: DoubleArray, startSec: Double, baseFreq: Double, durSec: Double, gain: Double) {
-        addStrikeClick(buf, startSec, baseFreq * 2.4, gain * 0.25)
-        val ratios = doubleArrayOf(1.0, 2.0, 2.756, 4.07, 5.40)
-        val amps = doubleArrayOf(1.0, 0.48, 0.30, 0.18, 0.10)
-        val decs = doubleArrayOf(1.0, 0.72, 0.50, 0.32, 0.22)
-        val startIdx = (startSec * SAMPLE_RATE).toInt()
-        val decayConst = ln(10000.0)
-        val attackSec = 0.003
-
-        for (p in ratios.indices) {
-            val f = baseFreq * ratios[p]
-            val amp = gain * amps[p]
-            val d = durSec * decs[p]
-            val count = (d * SAMPLE_RATE).toInt()
-            val hasBeat = p < 2
-            val fBeat = f + if (p == 0) 2.4 else 4.2
-            val dBeat = d * 0.9
-            for (i in 0 until count) {
-                val idx = startIdx + i
-                if (idx >= buf.size) break
-                val t = i.toDouble() / SAMPLE_RATE
-                val attack = if (t < attackSec) t / attackSec else 1.0
-                val env = attack * exp(-decayConst * t / d)
-                var sample = sin(2.0 * PI * f * t) * env * amp
-                if (hasBeat && t < dBeat) {
-                    val envBeat = attack * exp(-decayConst * t / dBeat)
-                    sample += sin(2.0 * PI * fBeat * t) * envBeat * amp * 0.45
-                }
-                buf[idx] += sample
-            }
-        }
-    }
-
-    private fun addDeskBell(buf: DoubleArray, startSec: Double, baseFreq: Double, gain: Double) {
-        addStrikeClick(buf, startSec, 4200.0, gain * 0.40)
-        val ratios = doubleArrayOf(1.0, 2.0, 2.42, 3.16, 4.08, 5.44)
-        val amps = doubleArrayOf(1.0, 0.52, 0.42, 0.26, 0.20, 0.12)
-        val durs = doubleArrayOf(1.7, 1.2, 0.85, 0.62, 0.42, 0.28)
-        val startIdx = (startSec * SAMPLE_RATE).toInt()
-        val decayConst = ln(10000.0)
-        val attackSec = 0.002
-
-        for (p in ratios.indices) {
-            val f = baseFreq * ratios[p]
-            val amp = gain * amps[p]
-            val d = durs[p]
-            val count = (d * SAMPLE_RATE).toInt()
-            val dBeat = d * 0.9
-            for (i in 0 until count) {
-                val idx = startIdx + i
-                if (idx >= buf.size) break
-                val t = i.toDouble() / SAMPLE_RATE
-                val attack = if (t < attackSec) t / attackSec else 1.0
-                val env = attack * exp(-decayConst * t / d)
-                var sample = sin(2.0 * PI * f * t) * env * amp
-                if (p == 0 && t < dBeat) {
-                    val envBeat = attack * exp(-decayConst * t / dBeat)
-                    sample += sin(2.0 * PI * (baseFreq + 3.2) * t) * envBeat * (gain * 0.5)
-                }
-                buf[idx] += sample
-            }
-        }
-    }
-
-    private fun addPianoScaleTone(buf: DoubleArray, freqHz: Double, durSec: Double) {
-        val count = (durSec * SAMPLE_RATE).toInt().coerceAtMost(buf.size)
-        val decayConst = ln(10000.0)
-        val envDur = 0.42
-        val attackSec = 0.009
-        val startCutoff = freqHz * 3.4
-        val endCutoff = freqHz * 1.25
-        val cutoffRatio = endCutoff / startCutoff
-
-        var x1 = 0.0
-        var x2 = 0.0
-        var y1 = 0.0
-        var y2 = 0.0
-        val q = 0.7071
-
-        for (i in 0 until count) {
-            val t = i.toDouble() / SAMPLE_RATE
-            val tri = (2.0 / PI) * asin(sin(2.0 * PI * freqHz * t))
-            val h2 = sin(2.0 * PI * freqHz * 2.0 * t)
-            val x0 = tri + h2
-
-            val frac = (t / envDur).coerceIn(0.0, 1.0)
-            val fc = (startCutoff * Math.pow(cutoffRatio, frac)).coerceIn(40.0, SAMPLE_RATE * 0.45)
-            val w0 = 2.0 * PI * fc / SAMPLE_RATE
-            val cosW0 = cos(w0)
-            val alpha = sin(w0) / (2.0 * q)
-            val a0 = 1.0 + alpha
-            val b0 = ((1.0 - cosW0) * 0.5) / a0
-            val b1 = (1.0 - cosW0) / a0
-            val b2 = b0
-            val a1 = (-2.0 * cosW0) / a0
-            val a2 = (1.0 - alpha) / a0
-
-            val y0 = b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
-            x2 = x1
-            x1 = x0
-            y2 = y1
-            y1 = y0
-
-            val attack = if (t < attackSec) t / attackSec else 1.0
-            val env = attack * exp(-decayConst * (t / envDur))
-            buf[i] += y0 * env
+            buf[i] += y0 * gain
         }
     }
 
@@ -653,19 +590,7 @@ class MusicController(context: Context) {
         const val SEP = "‖"
         val AUDIO_EXT = setOf("mp3", "ogg", "m4a", "aac", "wav", "flac", "opus", "oga")
         const val SAMPLE_RATE = 44100
-        const val HALFWAY_CACHE_KEY = -1
-        /** Спадна гамма мі-мажор для відліку 10→1 с: G#5, F#5, E5, D#5, C#5, B4, A4, G#4, F#4, E4. */
-        val SCALE_10_TO_1 = doubleArrayOf(
-            830.61, // 10: G#5
-            739.99, // 9: F#5
-            659.25, // 8: E5
-            622.25, // 7: D#5
-            554.37, // 6: C#5
-            493.88, // 5: B4
-            440.00, // 4: A4
-            415.30, // 3: G#4
-            369.99, // 2: F#4
-            329.63, // 1: E4
-        )
+        const val WARNING_CACHE_KEY = 10
+        const val GONG_CACHE_KEY = 0
     }
 }

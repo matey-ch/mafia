@@ -269,7 +269,7 @@ private fun Root(vm: GameViewModel, onLangChange: (Lang) -> Unit) {
     if (foulOpen) FoulDialog(vm) { foulOpen = false }
     if (cheatOpen) CheatSheetDialog(vm) { cheatOpen = false }
     if (timersOpen) TimersDialog(vm) { timersOpen = false }
-    if (musicOpen) MusicSettingsDialog { musicOpen = false }
+    if (musicOpen) MusicSettingsDialog(vm) { musicOpen = false }
     if (exitOpen) {
         AlertDialog(
             onDismissRequest = { exitOpen = false },

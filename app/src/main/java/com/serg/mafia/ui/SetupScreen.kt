@@ -511,24 +511,6 @@ fun TimersDialog(vm: GameViewModel, onDismiss: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             item {
-                TimerSoundToggleRow(
-                    label = t("timer_sound_day"),
-                    subtitle = t("timer_sound_vibrate_note"),
-                    checked = timers.daySoundEnabled,
-                ) {
-                    vm.updateTimers(timers.copy(daySoundEnabled = it))
-                }
-            }
-            item {
-                TimerSoundToggleRow(
-                    label = t("timer_sound_night"),
-                    subtitle = t("timer_sound_vibrate_note"),
-                    checked = timers.nightSoundEnabled,
-                ) {
-                    vm.updateTimers(timers.copy(nightSoundEnabled = it))
-                }
-            }
-            item {
                 TimerStepperRow(t("timer_mafia_talk"), timers.mafiaTalkSeconds) {
                     vm.updateTimers(timers.copy(mafiaTalkSeconds = it))
                 }
@@ -578,7 +560,7 @@ fun TimersDialog(vm: GameViewModel, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun TimerSoundToggleRow(
+fun TimerSoundToggleRow(
     label: String,
     subtitle: String,
     checked: Boolean,
